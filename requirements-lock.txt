@@ -27,6 +27,7 @@ networkx==3.6.1
 numpy==2.4.6
 openpyxl==3.1.5
 packaging==26.3
+phonenumbers==9.0.44
 pluggy==1.6.0
 psycopg==3.3.5
 psycopg-binary==3.3.5
@@ -56,3 +57,7 @@ typing-inspection==0.4.4
 typing_extensions==4.16.0
 tzdata==2026.3
 uvicorn==0.52.4
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+cffi==2.1.1
+pycparser==3.12
