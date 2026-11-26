@@ -179,6 +179,19 @@ class PostgresUserRepository:
                 cursor.execute(sql, (is_active, user_id))
                 row = cursor.fetchone()
 
+                if row is not None and not is_active:
+                    cursor.execute(
+                        """
+                        UPDATE app_sessions
+                        SET
+                            revoked_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE user_id = %s
+                          AND revoked_at IS NULL
+                        """,
+                        (user_id,),
+                    )
+
         if row is None:
             return None
 
@@ -204,7 +217,21 @@ class PostgresUserRepository:
                 cursor.execute(sql, (password_hash, user_id))
                 row = cursor.fetchone()
 
+                if row is not None:
+                    cursor.execute(
+                        """
+                        UPDATE app_sessions
+                        SET
+                            revoked_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE user_id = %s
+                          AND revoked_at IS NULL
+                        """,
+                        (user_id,),
+                    )
+
         if row is None:
             return None
 
         return user_from_row(row)
+

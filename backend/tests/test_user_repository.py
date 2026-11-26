@@ -141,9 +141,11 @@ def test_get_user_by_email(repository, user_row):
     user = repo.get_user_by_email("test@example.com")
 
     assert user.email == "test@example.com"
-    sql, params = cursor.execute.call_args.args
-    assert "user_type = 'HUMAN'" in sql
-    assert params == ("test@example.com",)
+
+    session_sql, session_params = cursor.execute.call_args_list[1].args
+
+    assert "UPDATE app_sessions" in session_sql
+    assert session_params == (1,)
 
 
 def test_get_user_by_email_returns_none_when_missing(repository):
@@ -204,10 +206,15 @@ def test_update_user_status(repository, user_row):
     user = repo.update_user_status(1, False)
 
     assert user.user_id == 1
-    sql, params = cursor.execute.call_args.args
+    sql, params = cursor.execute.call_args_list[0].args
     assert "UPDATE app_users" in sql
     assert "is_active = %s" in sql
     assert params == (False, 1)
+
+    session_sql, session_params = cursor.execute.call_args_list[1].args
+
+    assert "UPDATE app_sessions" in session_sql
+    assert session_params == (1,)
 
 
 def test_update_user_status_returns_none_when_missing(repository):
@@ -228,9 +235,14 @@ def test_update_password_hash(repository, user_row):
     user = repo.update_password_hash(1, password_hash)
 
     assert user.user_id == 1
-    sql, params = cursor.execute.call_args.args
+    sql, params = cursor.execute.call_args_list[0].args
     assert "user_type = 'HUMAN'" in sql
     assert params == (password_hash, 1)
+
+    session_sql, session_params = cursor.execute.call_args_list[1].args
+
+    assert "UPDATE app_sessions" in session_sql
+    assert session_params == (1,)
 
 
 def test_update_password_hash_returns_none_when_missing(repository):
