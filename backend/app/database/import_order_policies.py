@@ -1,3 +1,5 @@
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.database.connection import get_database_connection
 from backend.app.database.knowledge_mapper import (
     map_knowledge_chunks,
@@ -88,6 +90,15 @@ def main():
     connection = get_database_connection()
 
     try:
+        system_actor_id = AuditRepository(
+            connection
+        ).get_active_system_actor_id()
+        audit_context = AuditContext(
+            actor_id=system_actor_id,
+            executed_by=None,
+            session_id=None,
+        )
+
         document_id = find_existing_document(
             connection,
             document["title"],
@@ -99,6 +110,7 @@ def main():
             document_id = insert_knowledge_document(
                 connection,
                 document,
+                audit_context=audit_context,
             )
             print(f"Created document: {document_id}")
 
@@ -106,6 +118,7 @@ def main():
             connection,
             document_id,
             chunks,
+            audit_context=audit_context,
         )
 
         connection.commit()

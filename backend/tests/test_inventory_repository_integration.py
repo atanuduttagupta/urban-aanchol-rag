@@ -4,6 +4,8 @@ from uuid import uuid4
 
 import pytest
 
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.database.connection import get_database_connection
 from backend.app.inventory.inventory_repository import (
     PostgresInventoryRepository,
@@ -27,7 +29,16 @@ def isolated_repository():
         try:
             with connection.transaction():
                 repository = PostgresInventoryRepository(connection)
-                yield repository, connection
+                with connection.transaction():
+                    system_actor_id = AuditRepository(
+                        connection
+                    ).get_active_system_actor_id()
+                audit_context = AuditContext(
+                    actor_id=system_actor_id,
+                    executed_by=None,
+                    session_id=None,
+                )
+                yield repository, connection, audit_context
 
                 # Roll back every test write, even when assertions pass.
                 raise RollbackTestTransaction()
@@ -96,7 +107,7 @@ def create_test_order(connection, product_id, quantity, order_number):
 
 
 def test_order_commitment_reduces_available_stock(isolated_repository):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     initial = repository.get_inventory_snapshot("UA-0001")
 
@@ -123,13 +134,14 @@ def test_order_commitment_reduces_available_stock(isolated_repository):
 def test_create_hold_success_and_commit_to_outer_transaction(
     isolated_repository,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     result = repository.create_hold(
         product_id="UA-0001",
         quantity=2,
         customer_reference="TEST-CUSTOMER-IM-3A",
         notes="Integration test",
+        audit_context=audit_context,
     )
 
     assert result.created is True
@@ -142,7 +154,9 @@ def test_create_hold_success_and_commit_to_outer_transaction(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT quantity, status, customer_reference
+            SELECT
+                quantity, status, customer_reference,
+                created_by, created_executed_by, created_session_id
             FROM product_holds
             WHERE hold_id = %s
             """,
@@ -150,18 +164,22 @@ def test_create_hold_success_and_commit_to_outer_transaction(
         )
         row = cursor.fetchone()
 
-    assert row == (2, "Active", "TEST-CUSTOMER-IM-3A")
+    assert row == (
+        2, "Active", "TEST-CUSTOMER-IM-3A",
+        audit_context.actor_id, None, None,
+    )
 
 
 def test_create_hold_rejects_insufficient_stock(
     isolated_repository,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     result = repository.create_hold(
         product_id="UA-0001",
         quantity=13,
         customer_reference="TEST-CUSTOMER-IM-3A",
+        audit_context=audit_context,
     )
 
     assert result.created is False
@@ -186,12 +204,13 @@ def test_create_hold_rejects_insufficient_stock(
 def test_create_hold_rejects_unknown_product(
     isolated_repository,
 ):
-    repository, _ = isolated_repository
+    repository, _, audit_context = isolated_repository
 
     result = repository.create_hold(
         product_id="UA-9999",
         quantity=1,
         customer_reference="TEST-CUSTOMER-IM-3A",
+        audit_context=audit_context,
     )
 
     assert result.created is False
@@ -201,12 +220,13 @@ def test_create_hold_rejects_unknown_product(
 
 
 def test_list_active_holds_and_filter_by_product(isolated_repository):
-    repository, _ = isolated_repository
+    repository, _, audit_context = isolated_repository
 
     result = repository.create_hold(
         product_id="UA-0001",
         quantity=1,
         customer_reference="TEST-IM-3B-LIST",
+        audit_context=audit_context,
     )
 
     assert result.created is True
@@ -230,7 +250,7 @@ def test_list_active_holds_and_filter_by_product(isolated_repository):
 def test_release_active_hold_and_preserve_physical_stock(
     isolated_repository,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     initial_inventory = repository.get_inventory_snapshot("UA-0001")
 
@@ -240,11 +260,12 @@ def test_release_active_hold_and_preserve_physical_stock(
         product_id="UA-0001",
         quantity=2,
         customer_reference="TEST-IM-3B-RELEASE",
+        audit_context=audit_context,
     )
 
     assert creation.created is True
 
-    result = repository.release_hold(creation.hold_id)
+    result = repository.release_hold(creation.hold_id, audit_context=audit_context)
 
     assert result.released is True
     assert result.hold_id == creation.hold_id
@@ -260,7 +281,8 @@ def test_release_active_hold_and_preserve_physical_stock(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT status
+            SELECT
+                status, updated_by, updated_executed_by, updated_session_id
             FROM product_holds
             WHERE hold_id = %s
             """,
@@ -268,7 +290,7 @@ def test_release_active_hold_and_preserve_physical_stock(
         )
         row = cursor.fetchone()
 
-    assert row == ("Released",)
+    assert row == ("Released", audit_context.actor_id, None, None)
 
     active_holds = repository.list_active_holds("UA-0001")
 
@@ -276,9 +298,9 @@ def test_release_active_hold_and_preserve_physical_stock(
 
 
 def test_release_unknown_hold(isolated_repository):
-    repository, _ = isolated_repository
+    repository, _, audit_context = isolated_repository
 
-    result = repository.release_hold(-1)
+    result = repository.release_hold(-1, audit_context=audit_context)
 
     assert result.released is False
     assert result.hold_id == -1
@@ -287,18 +309,19 @@ def test_release_unknown_hold(isolated_repository):
 
 
 def test_release_already_released_hold(isolated_repository):
-    repository, _ = isolated_repository
+    repository, _, audit_context = isolated_repository
 
     creation = repository.create_hold(
         product_id="UA-0001",
         quantity=1,
         customer_reference="TEST-IM-3B-REPEAT",
+        audit_context=audit_context,
     )
 
     assert creation.created is True
 
-    first_release = repository.release_hold(creation.hold_id)
-    second_release = repository.release_hold(creation.hold_id)
+    first_release = repository.release_hold(creation.hold_id, audit_context=audit_context)
+    second_release = repository.release_hold(creation.hold_id, audit_context=audit_context)
 
     assert first_release.released is True
     assert second_release.released is False
@@ -306,12 +329,13 @@ def test_release_already_released_hold(isolated_repository):
 
 
 def test_release_converted_hold_is_rejected(isolated_repository):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     creation = repository.create_hold(
         product_id="UA-0001",
         quantity=1,
         customer_reference="TEST-IM-3B-CONVERTED",
+        audit_context=audit_context,
     )
 
     assert creation.created is True
@@ -326,7 +350,7 @@ def test_release_converted_hold_is_rejected(isolated_repository):
             (creation.hold_id,),
         )
 
-    result = repository.release_hold(creation.hold_id)
+    result = repository.release_hold(creation.hold_id, audit_context=audit_context)
 
     assert result.released is False
     assert result.reason == HoldReleaseReason.HOLD_NOT_ACTIVE
@@ -335,7 +359,7 @@ def test_release_converted_hold_is_rejected(isolated_repository):
 def test_partial_dispatch_transfers_order_commitment_to_physical_stock(
     isolated_repository,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     order_id, order_item_id = create_test_order(
         connection=connection,
@@ -394,7 +418,7 @@ def test_partial_dispatch_transfers_order_commitment_to_physical_stock(
 
 
 def test_cancelled_order_does_not_reserve_inventory(isolated_repository):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     order_id, _ = create_test_order(
         connection=connection,
@@ -426,7 +450,7 @@ def test_cancelled_order_does_not_reserve_inventory(isolated_repository):
 def test_create_hold_respects_existing_order_commitments(
     isolated_repository,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     create_test_order(
         connection=connection,
@@ -440,6 +464,7 @@ def test_create_hold_respects_existing_order_commitments(
         product_id="UA-0001",
         quantity=8,
         customer_reference="TEST-ORDER-COMMITMENT",
+        audit_context=audit_context,
     )
 
     assert rejected.created is False
@@ -452,6 +477,7 @@ def test_create_hold_respects_existing_order_commitments(
         product_id="UA-0001",
         quantity=7,
         customer_reference="TEST-ORDER-COMMITMENT",
+        audit_context=audit_context,
     )
 
     assert accepted.created is True
@@ -471,7 +497,7 @@ def test_create_hold_respects_existing_order_commitments(
 def test_inventory_snapshot_includes_holds_and_order_commitments(
     isolated_repository,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     create_test_order(
         connection=connection,
@@ -484,6 +510,7 @@ def test_inventory_snapshot_includes_holds_and_order_commitments(
         product_id="UA-0001",
         quantity=3,
         customer_reference="TEST-COMBINED-COMMITMENT",
+        audit_context=audit_context,
     )
 
     assert hold.created is True
@@ -506,7 +533,7 @@ def test_post_dispatch_statuses_reduce_order_commitment(
     isolated_repository,
     shipment_status,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     order_id, order_item_id = create_test_order(
         connection=connection,
@@ -580,7 +607,7 @@ def test_pre_dispatch_statuses_do_not_reduce_order_commitment(
     isolated_repository,
     shipment_status,
 ):
-    repository, connection = isolated_repository
+    repository, connection, audit_context = isolated_repository
 
     order_id, order_item_id = create_test_order(
         connection=connection,
@@ -645,6 +672,17 @@ def test_concurrent_holds_do_not_oversell_inventory():
         try:
             repository = PostgresInventoryRepository(connection)
 
+            with connection.transaction():
+                system_actor_id = AuditRepository(
+                    connection
+                ).get_active_system_actor_id()
+
+            audit_context = AuditContext(
+                actor_id=system_actor_id,
+                executed_by=None,
+                session_id=None,
+            )
+
             # Both workers wait here before attempting reservation.
             barrier.wait(timeout=10)
 
@@ -652,6 +690,7 @@ def test_concurrent_holds_do_not_oversell_inventory():
                 product_id=product_id,
                 quantity=7,
                 customer_reference=customer_reference,
+                audit_context=audit_context,
             )
 
             return result

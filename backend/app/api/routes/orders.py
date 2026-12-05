@@ -5,6 +5,8 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, status
 
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.api.schemas.orders import (
     OrderCreateRequest,
     OrderCreationResponse,
@@ -41,12 +43,25 @@ def get_order_service() -> Generator[OrderService, None, None]:
     connection = get_database_connection()
 
     try:
+        # Commit the actor lookup before repository operations begin.
+        with connection.transaction():
+            system_actor_id = AuditRepository(
+                connection
+            ).get_active_system_actor_id()
+
+        audit_context = AuditContext(
+            actor_id=system_actor_id,
+            executed_by=None,
+            session_id=None,
+        )
+
         order_repository = PostgresOrderRepository(connection)
         customer_repository = PostgresCustomerRepository(connection)
 
         yield OrderService(
             order_repository=order_repository,
             customer_repository=customer_repository,
+            audit_context=audit_context,
         )
     finally:
         connection.close()

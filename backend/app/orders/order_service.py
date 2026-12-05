@@ -1,5 +1,6 @@
 from uuid import UUID
 
+from backend.app.audit.models import AuditContext
 from backend.app.customers.customer_repository import (
     PostgresCustomerRepository,
 )
@@ -21,6 +22,8 @@ class OrderService:
         self,
         order_repository: PostgresOrderRepository,
         customer_repository: PostgresCustomerRepository,
+        *,
+        audit_context: AuditContext,
     ) -> None:
         if not isinstance(order_repository, PostgresOrderRepository):
             raise ValueError("Invalid order repository")
@@ -28,8 +31,12 @@ class OrderService:
         if not isinstance(customer_repository, PostgresCustomerRepository):
             raise ValueError("Invalid customer repository")
 
+        if not isinstance(audit_context, AuditContext):
+            raise ValueError("Invalid audit context")
+
         self.order_repository = order_repository
         self.customer_repository = customer_repository
+        self.audit_context = audit_context
 
     def create_order(
         self,
@@ -55,6 +62,7 @@ class OrderService:
             delivery_charge=delivery_charge,
             customer_repository=self.customer_repository,
             idempotency_key=idempotency_key,
+            audit_context=self.audit_context,
         )
 
     @staticmethod

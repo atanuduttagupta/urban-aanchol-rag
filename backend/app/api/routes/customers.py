@@ -13,6 +13,8 @@ from backend.app.customers.customer_repository import (
 )
 from backend.app.customers.customer_service import CustomerService
 from backend.app.database.connection import get_database_connection
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 
 router = APIRouter(prefix="/api/customers", tags=["Customers"])
 
@@ -21,8 +23,20 @@ def get_customer_service() -> Generator[CustomerService, None, None]:
     connection = get_database_connection()
 
     try:
+        with connection.transaction():
+            audit_repository = AuditRepository(connection)
+            system_actor_id = (
+                audit_repository.get_active_system_actor_id()
+            )
+
+        audit_context = AuditContext(
+            actor_id=system_actor_id,
+            executed_by=None,
+            session_id=None,
+        )
+
         repository = PostgresCustomerRepository(connection)
-        yield CustomerService(repository)
+        yield CustomerService(repository, audit_context)
     finally:
         connection.close()
 

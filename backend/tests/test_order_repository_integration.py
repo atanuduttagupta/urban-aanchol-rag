@@ -6,6 +6,8 @@ from uuid import uuid4
 import pytest
 from psycopg.errors import RaiseException
 
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.customers.customer_repository import (
     PostgresCustomerRepository,
 )
@@ -35,6 +37,18 @@ from backend.app.orders.order_repository import PostgresOrderRepository
 
 class RollbackTestTransaction(Exception):
     pass
+
+
+def _system_audit_context(connection):
+    """Build a trusted SYSTEM audit context for repository integration tests."""
+    with connection.transaction():
+        actor_id = AuditRepository(connection).get_active_system_actor_id()
+
+    return AuditContext(
+        actor_id=actor_id,
+        executed_by=None,
+        session_id=None,
+    )
 
 
 @pytest.fixture
@@ -168,7 +182,8 @@ def test_create_order_success(isolated_repository):
             "mobile_number": "9999991234",
             "email": "order-integration@example.com",
             "bill_to_address": "Kolkata",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -198,11 +213,14 @@ def test_create_order_success(isolated_repository):
         ),
     )
 
+    audit_context = _system_audit_context(connection)
+
     result = repository.create_order(
         request=request,
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=uuid4(),
+        audit_context=audit_context,
     )
 
     assert result.order.order_id > 0
@@ -220,7 +238,12 @@ def test_create_order_success(isolated_repository):
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT order_date, payment_due_at
+            SELECT
+                order_date,
+                payment_due_at,
+                created_by,
+                created_executed_by,
+                created_session_id
             FROM orders
             WHERE order_id = %s
             """,
@@ -231,6 +254,22 @@ def test_create_order_success(isolated_repository):
     assert persisted_deadline is not None
     assert persisted_deadline[0] == result.order.order_date
     assert persisted_deadline[1] == result.order.payment_due_at
+    assert persisted_deadline[2] == audit_context.actor_id
+    assert persisted_deadline[3] is None
+    assert persisted_deadline[4] is None
+
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT created_by, created_executed_by, created_session_id
+            FROM order_items
+            WHERE order_id = %s
+            """,
+            (result.order.order_id,),
+        )
+        persisted_item_audit = cursor.fetchone()
+
+    assert persisted_item_audit == (audit_context.actor_id, None, None)
 
     assert (
         persisted_deadline[1] - persisted_deadline[0]
@@ -312,6 +351,7 @@ def test_create_order_rejects_unknown_customer(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that no order or order items were created.
@@ -335,7 +375,8 @@ def test_create_order_rejects_unknown_product(isolated_repository):
             "full_name": "Unknown Product Customer",
             "mobile_number": "9999991242",
             "email": "unknown-product@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     request = CreateOrderRequest(
@@ -357,6 +398,7 @@ def test_create_order_rejects_unknown_product(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that no order was created.
@@ -377,7 +419,8 @@ def test_create_order_rejects_unknown_hold(isolated_repository):
             "full_name": "Unknown Hold Customer",
             "mobile_number": "9999991243",
             "email": "unknown-hold@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     # Find a positive hold ID that does not exist.
@@ -410,6 +453,7 @@ def test_create_order_rejects_unknown_hold(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that no order was created.
@@ -430,7 +474,8 @@ def test_create_order_rejects_unavailable_product(isolated_repository):
             "full_name": "Unavailable Product Customer",
             "mobile_number": "9999991235",
             "email": "unavailable-product@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -468,6 +513,7 @@ def test_create_order_rejects_unavailable_product(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
 
@@ -480,7 +526,8 @@ def test_create_order_rejects_product_without_price(isolated_repository):
             "full_name": "Missing Price Customer",
             "mobile_number": "9999991236",
             "email": "missing-price@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -517,6 +564,7 @@ def test_create_order_rejects_product_without_price(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
 
@@ -529,7 +577,8 @@ def test_create_order_rejects_insufficient_inventory(isolated_repository):
             "full_name": "Insufficient Stock Customer",
             "mobile_number": "9999991237",
             "email": "insufficient-stock@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -567,6 +616,7 @@ def test_create_order_rejects_insufficient_inventory(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that inventory remains unchanged.
@@ -593,7 +643,8 @@ def test_create_order_validates_inventory_for_every_product(
             "full_name": "Multi Product Stock Customer",
             "mobile_number": "9999991241",
             "email": "multi-product-stock@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     # The first product will have insufficient stock.
@@ -640,6 +691,7 @@ def test_create_order_validates_inventory_for_every_product(
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that neither product's inventory was changed.
@@ -682,7 +734,8 @@ def test_create_order_rejects_hold_owned_by_another_customer(
             "full_name": "Hold Owner Customer",
             "mobile_number": "9999991238",
             "email": "hold-owner@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     customer_b = customer_repository.create_customer(
@@ -690,7 +743,8 @@ def test_create_order_rejects_hold_owned_by_another_customer(
             "full_name": "Different Customer",
             "mobile_number": "9999991239",
             "email": "different-customer@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -700,6 +754,7 @@ def test_create_order_rejects_hold_owned_by_another_customer(
         product_id=product_id,
         quantity=1,
         customer_reference="HOLD-OWNER-TEST",
+        audit_context=_system_audit_context(connection),
     )
 
     assert hold_result.created is True
@@ -739,6 +794,7 @@ def test_create_order_rejects_hold_owned_by_another_customer(
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify the hold remains active and belongs to customer A.
@@ -770,7 +826,8 @@ def test_create_order_rejects_unlinked_hold(isolated_repository):
             "full_name": "Unlinked Hold Customer",
             "mobile_number": "9999991240",
             "email": "unlinked-hold@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -779,6 +836,7 @@ def test_create_order_rejects_unlinked_hold(isolated_repository):
         product_id=product_id,
         quantity=1,
         customer_reference="UNLINKED-HOLD-TEST",
+        audit_context=_system_audit_context(connection),
     )
 
     assert hold_result.created is True
@@ -820,6 +878,7 @@ def test_create_order_rejects_unlinked_hold(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # The failed conversion must not modify the hold.
@@ -848,7 +907,8 @@ def test_create_order_rejects_released_hold(isolated_repository):
             "full_name": "Released Hold Customer",
             "mobile_number": "9999991241",
             "email": "released-hold@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -858,6 +918,7 @@ def test_create_order_rejects_released_hold(isolated_repository):
         product_id=product_id,
         quantity=1,
         customer_reference="RELEASED-HOLD-TEST",
+        audit_context=_system_audit_context(connection),
     )
 
     assert hold_result.created is True
@@ -877,7 +938,10 @@ def test_create_order_rejects_released_hold(isolated_repository):
         )
 
     # Release the hold.
-    release_result = inventory_repository.release_hold(hold_id)
+    release_result = inventory_repository.release_hold(
+        hold_id,
+        audit_context=_system_audit_context(connection),
+    )
 
     assert release_result.released is True
 
@@ -901,6 +965,7 @@ def test_create_order_rejects_released_hold(isolated_repository):
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=uuid4(),
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that the hold remains Released and unconverted.
@@ -931,7 +996,8 @@ def test_create_order_successfully_converts_customer_hold(
             "full_name": "Successful Hold Conversion Customer",
             "mobile_number": "9999991242",
             "email": "successful-hold@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -941,6 +1007,7 @@ def test_create_order_successfully_converts_customer_hold(
         product_id=product_id,
         quantity=1,
         customer_reference="SUCCESSFUL-HOLD-TEST",
+        audit_context=_system_audit_context(connection),
     )
 
     assert hold_result.created is True
@@ -986,11 +1053,14 @@ def test_create_order_successfully_converts_customer_hold(
         ),
     )
 
+    audit_context = _system_audit_context(connection)
+
     result = repository.create_order(
         request=request,
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=uuid4(),
+        audit_context=audit_context,
     )
 
     assert result.order.order_status == OrderStatus.PLACED
@@ -1002,7 +1072,13 @@ def test_create_order_successfully_converts_customer_hold(
     with connection.cursor() as cursor:
         cursor.execute(
             """
-            SELECT customer_id, status, order_id
+            SELECT
+                customer_id,
+                status,
+                order_id,
+                updated_by,
+                updated_executed_by,
+                updated_session_id
             FROM product_holds
             WHERE hold_id = %s
             """,
@@ -1019,6 +1095,9 @@ def test_create_order_successfully_converts_customer_hold(
         customer.customer_id,
         "Converted",
         result.order.order_id,
+        audit_context.actor_id,
+        None,
+        None,
     )
 
     # The active hold is replaced by an order commitment.
@@ -1041,7 +1120,8 @@ def test_create_order_rolls_back_when_hold_conversion_fails(
             "full_name": "Rollback Test Customer",
             "mobile_number": "9999991243",
             "email": "rollback-test@example.com",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -1051,6 +1131,7 @@ def test_create_order_rolls_back_when_hold_conversion_fails(
         product_id=product_id,
         quantity=1,
         customer_reference="ROLLBACK-TEST",
+        audit_context=_system_audit_context(connection),
     )
 
     assert hold_result.created is True
@@ -1121,6 +1202,7 @@ def test_create_order_rolls_back_when_hold_conversion_fails(
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=idempotency_key,
+            audit_context=_system_audit_context(connection),
         )
 
     # Verify that the entire order transaction was rolled back.
@@ -1175,7 +1257,8 @@ def test_create_order_replays_original_order_for_same_idempotency_key(
             "mobile_number": "9999991235",
             "email": "idempotency-replay@example.com",
             "bill_to_address": "Kolkata",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     product_id = "UA-0001"
@@ -1210,6 +1293,7 @@ def test_create_order_replays_original_order_for_same_idempotency_key(
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=idempotency_key,
+        audit_context=_system_audit_context(connection),
     )
 
     with connection.cursor() as cursor:
@@ -1223,6 +1307,7 @@ def test_create_order_replays_original_order_for_same_idempotency_key(
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=idempotency_key,
+        audit_context=_system_audit_context(connection),
     )
 
     with connection.cursor() as cursor:
@@ -1278,7 +1363,8 @@ def test_create_order_rejects_different_request_with_same_idempotency_key(
             "mobile_number": "9999991236",
             "email": "idempotency-conflict@example.com",
             "bill_to_address": "Kolkata",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     request = CreateOrderRequest(
@@ -1299,6 +1385,7 @@ def test_create_order_rejects_different_request_with_same_idempotency_key(
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=idempotency_key,
+        audit_context=_system_audit_context(connection),
     )
 
     modified_request = CreateOrderRequest(
@@ -1318,6 +1405,7 @@ def test_create_order_rejects_different_request_with_same_idempotency_key(
             delivery_charge=Decimal("100.00"),
             customer_repository=customer_repository,
             idempotency_key=idempotency_key,
+            audit_context=_system_audit_context(connection),
         )
 
     with connection.cursor() as cursor:
@@ -1359,7 +1447,8 @@ def test_create_order_with_different_keys_creates_separate_orders(
             "mobile_number": "9999991237",
             "email": "different-keys@example.com",
             "bill_to_address": "Kolkata",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     request = CreateOrderRequest(
@@ -1377,6 +1466,7 @@ def test_create_order_with_different_keys_creates_separate_orders(
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=uuid4(),
+        audit_context=_system_audit_context(connection),
     )
 
     second_result = repository.create_order(
@@ -1384,6 +1474,7 @@ def test_create_order_with_different_keys_creates_separate_orders(
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=uuid4(),
+        audit_context=_system_audit_context(connection),
     )
 
     with connection.cursor() as cursor:
@@ -1423,7 +1514,8 @@ def test_idempotency_key_is_scoped_to_customer(isolated_repository):
             "mobile_number": "9999991238",
             "email": "idempotency-customer-one@example.com",
             "bill_to_address": "Kolkata",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     customer_two = customer_repository.create_customer(
@@ -1432,7 +1524,8 @@ def test_idempotency_key_is_scoped_to_customer(isolated_repository):
             "mobile_number": "9999991239",
             "email": "idempotency-customer-two@example.com",
             "bill_to_address": "Kolkata",
-        }
+        },
+        audit_context=_system_audit_context(connection),
     )
 
     idempotency_key = uuid4()
@@ -1452,6 +1545,7 @@ def test_idempotency_key_is_scoped_to_customer(isolated_repository):
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=idempotency_key,
+        audit_context=_system_audit_context(connection),
     )
 
     second_result = repository.create_order(
@@ -1459,6 +1553,7 @@ def test_idempotency_key_is_scoped_to_customer(isolated_repository):
         delivery_charge=Decimal("100.00"),
         customer_repository=customer_repository,
         idempotency_key=idempotency_key,
+        audit_context=_system_audit_context(connection),
     )
 
     assert first_result.order.order_id != second_result.order.order_id
@@ -1491,7 +1586,8 @@ def test_concurrent_same_key_submissions_create_only_one_order():
                 "mobile_number": "9999991240",
                 "email": "concurrent-idempotency@example.com",
                 "bill_to_address": "Kolkata",
-            }
+            },
+            audit_context=_system_audit_context(setup_connection),
         )
     finally:
         setup_connection.close()
@@ -1525,6 +1621,7 @@ def test_concurrent_same_key_submissions_create_only_one_order():
                 delivery_charge=Decimal("100.00"),
                 customer_repository=customer_repo,
                 idempotency_key=idempotency_key,
+                audit_context=_system_audit_context(connection),
             )
         finally:
             connection.close()

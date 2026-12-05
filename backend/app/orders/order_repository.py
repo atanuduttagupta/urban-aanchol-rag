@@ -3,6 +3,7 @@ from uuid import UUID
 
 from psycopg import Connection, Cursor
 
+from backend.app.audit.models import AuditContext
 from backend.app.customers.customer_repository import (
     PostgresCustomerRepository,
 )
@@ -252,6 +253,8 @@ class PostgresOrderRepository:
         delivery_charge: Decimal,
         customer_repository: PostgresCustomerRepository,
         idempotency_key: UUID,
+        *,
+        audit_context: AuditContext,
     ) -> OrderCreationResult:
         """Create an order and reserve inventory atomically."""
 
@@ -262,6 +265,9 @@ class PostgresOrderRepository:
 
         if not isinstance(idempotency_key, UUID):
             raise ValueError("idempotency_key must be a UUID")
+
+        if not isinstance(audit_context, AuditContext):
+            raise ValueError("audit_context must be an AuditContext")
 
         request_hash = calculate_order_request_hash(request)
         lock_id = calculate_advisory_lock_id(
@@ -539,11 +545,15 @@ class PostgresOrderRepository:
                         ship_to_phone,
                         ship_to_address,
                         notes,
+                        created_by,
+                        created_executed_by,
+                        created_session_id,
                         payment_due_at
                     )
                     VALUES (
                         %s, %s, %s, %s, %s, %s, %s, %s,
                         %s, %s, %s, %s, %s, %s, %s, %s,
+                        %s, %s, %s,
                         CURRENT_TIMESTAMP + INTERVAL '24 hours'
                     )
                     RETURNING {ORDER_COLUMNS}
@@ -565,6 +575,9 @@ class PostgresOrderRepository:
                         ship_to_phone,
                         ship_to_address,
                         request.notes,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
 
@@ -593,9 +606,15 @@ class PostgresOrderRepository:
                             unit_price,
                             line_discount,
                             line_total,
-                            notes
+                            notes,
+                            created_by,
+                            created_executed_by,
+                            created_session_id
                         )
-                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                        VALUES (
+                            %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                            %s, %s, %s
+                        )
                         RETURNING {ORDER_ITEM_COLUMNS}
                         """,
                         (
@@ -609,6 +628,9 @@ class PostgresOrderRepository:
                             line.line_discount,
                             line.line_total,
                             item.notes,
+                            audit_context.actor_id,
+                            audit_context.executed_by,
+                            audit_context.session_id,
                         ),
                     )
 
@@ -629,7 +651,10 @@ class PostgresOrderRepository:
                         SET
                             status = 'Converted',
                             order_id = %s,
-                            updated_at = CURRENT_TIMESTAMP
+                            updated_at = CURRENT_TIMESTAMP,
+                            updated_by = %s,
+                            updated_executed_by = %s,
+                            updated_session_id = %s
                         WHERE
                             hold_id = %s
                             AND status = 'Active'
@@ -640,6 +665,9 @@ class PostgresOrderRepository:
                         """,
                         (
                             order_row[0],
+                            audit_context.actor_id,
+                            audit_context.executed_by,
+                            audit_context.session_id,
                             hold_id,
                             request.customer_id,
                             item.product_id,

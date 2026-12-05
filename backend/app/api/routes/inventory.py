@@ -12,6 +12,8 @@ from backend.app.api.schemas.inventory import (
     ReservationCheckRequest,
     ReservationDecisionResponse,
 )
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.database.connection import get_database_connection
 from backend.app.inventory.inventory_repository import (
     PostgresInventoryRepository,
@@ -25,21 +27,37 @@ from backend.app.inventory.models import (
 router = APIRouter(prefix="/api/inventory", tags=["Inventory"])
 
 
-def get_inventory_service() -> Generator[InventoryService, None, None]:
+def get_inventory_service() -> Generator[
+    tuple[InventoryService, AuditContext], None, None
+]:
     connection = get_database_connection()
 
     try:
+        with connection.transaction():
+            system_actor_id = AuditRepository(
+                connection
+            ).get_active_system_actor_id()
+
+        audit_context = AuditContext(
+            actor_id=system_actor_id,
+            executed_by=None,
+            session_id=None,
+        )
         repository = PostgresInventoryRepository(connection)
-        yield InventoryService(repository)
+        yield InventoryService(repository), audit_context
     finally:
         connection.close()
 
 
 @router.get("/holds", response_model=list[HoldRecordResponse])
 def list_active_holds(
-    service: Annotated[InventoryService, Depends(get_inventory_service)],
+    service_and_audit_context: Annotated[
+        tuple[InventoryService, AuditContext],
+        Depends(get_inventory_service),
+    ],
     product_id: str | None = None,
 ) -> list[HoldRecordResponse]:
+    service, _ = service_and_audit_context
     holds = service.list_active_holds(product_id)
 
     return [
@@ -63,9 +81,16 @@ def list_active_holds(
 )
 def release_hold(
     hold_id: int,
-    service: Annotated[InventoryService, Depends(get_inventory_service)],
+    service_and_audit_context: Annotated[
+        tuple[InventoryService, AuditContext],
+        Depends(get_inventory_service),
+    ],
 ) -> HoldReleaseResponse:
-    result = service.release_hold(hold_id)
+    service, audit_context = service_and_audit_context
+    result = service.release_hold(
+        hold_id,
+        audit_context=audit_context,
+    )
 
     if result.reason == HoldReleaseReason.HOLD_NOT_FOUND:
         raise HTTPException(
@@ -90,8 +115,12 @@ def release_hold(
 @router.get("/{product_id}", response_model=InventoryResponse)
 def get_inventory(
     product_id: str,
-    service: Annotated[InventoryService, Depends(get_inventory_service)],
+    service_and_audit_context: Annotated[
+        tuple[InventoryService, AuditContext],
+        Depends(get_inventory_service),
+    ],
 ) -> InventoryResponse:
+    service, _ = service_and_audit_context
     inventory = service.get_inventory(product_id)
 
     if inventory is None:
@@ -117,8 +146,12 @@ def get_inventory(
 )
 def check_reservation(
     request: ReservationCheckRequest,
-    service: Annotated[InventoryService, Depends(get_inventory_service)],
+    service_and_audit_context: Annotated[
+        tuple[InventoryService, AuditContext],
+        Depends(get_inventory_service),
+    ],
 ) -> ReservationDecisionResponse:
+    service, _ = service_and_audit_context
     decision = service.check_reservation(
         request.product_id,
         request.quantity,
@@ -142,13 +175,18 @@ def check_reservation(
 def create_hold(
     request: CreateHoldRequest,
     response: Response,
-    service: Annotated[InventoryService, Depends(get_inventory_service)],
+    service_and_audit_context: Annotated[
+        tuple[InventoryService, AuditContext],
+        Depends(get_inventory_service),
+    ],
 ) -> HoldCreationResponse:
+    service, audit_context = service_and_audit_context
     result = service.create_hold(
         product_id=request.product_id,
         quantity=request.quantity,
         customer_reference=request.customer_reference,
         notes=request.notes,
+        audit_context=audit_context,
     )
 
     if result.created:

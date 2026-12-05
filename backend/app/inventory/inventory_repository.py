@@ -1,5 +1,6 @@
 from psycopg import Connection
 
+from backend.app.audit.models import AuditContext
 from backend.app.inventory.models import (
     AdminAvailability,
     HoldCreationResult,
@@ -73,7 +74,12 @@ class PostgresInventoryRepository:
             for row in rows
         ]
 
-    def release_hold(self, hold_id: int) -> HoldReleaseResult:
+    def release_hold(
+        self,
+        hold_id: int,
+        *,
+        audit_context: AuditContext,
+    ) -> HoldReleaseResult:
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
                 # Find the product without locking the hold first.
@@ -141,10 +147,18 @@ class PostgresInventoryRepository:
                     UPDATE product_holds
                     SET
                         status = 'Released',
-                        updated_at = CURRENT_TIMESTAMP
+                        updated_at = CURRENT_TIMESTAMP,
+                        updated_by = %s,
+                        updated_executed_by = %s,
+                        updated_session_id = %s
                     WHERE hold_id = %s
                     """,
-                    (hold_id,),
+                    (
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                        hold_id,
+                    ),
                 )
 
                 return HoldReleaseResult(
@@ -160,6 +174,8 @@ class PostgresInventoryRepository:
         quantity: int,
         customer_reference: str,
         notes: str | None = None,
+        *,
+        audit_context: AuditContext,
     ) -> HoldCreationResult:
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
@@ -240,12 +256,23 @@ class PostgresInventoryRepository:
                         product_id,
                         customer_reference,
                         quantity,
-                        notes
+                        notes,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     RETURNING hold_id
                     """,
-                    (product_id, customer_reference, quantity, notes),
+                    (
+                        product_id,
+                        customer_reference,
+                        quantity,
+                        notes,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                    ),
                 )
                 hold_id = cursor.fetchone()[0]
 

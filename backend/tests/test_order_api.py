@@ -7,7 +7,9 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.api.routes import orders as orders_route
 from backend.app.api.routes.orders import get_order_service
+from backend.app.audit.models import AuditContext
 from backend.app.main import app
 from backend.app.orders.delivery_charge import (
     DeliveryChargeConfigurationError,
@@ -99,6 +101,37 @@ def valid_order_payload():
             }
         ],
     }
+
+
+def test_get_order_service_builds_system_audit_context(monkeypatch):
+    connection = MagicMock()
+    audit_repository = MagicMock()
+    audit_repository.get_active_system_actor_id.return_value = 777
+
+    monkeypatch.setattr(
+        orders_route,
+        "get_database_connection",
+        lambda: connection,
+    )
+    monkeypatch.setattr(
+        orders_route,
+        "AuditRepository",
+        lambda supplied_connection: audit_repository,
+    )
+
+    dependency = get_order_service()
+    service = next(dependency)
+
+    assert service.audit_context == AuditContext(
+        actor_id=777,
+        executed_by=None,
+        session_id=None,
+    )
+    audit_repository.get_active_system_actor_id.assert_called_once_with()
+    connection.transaction.assert_called_once()
+
+    dependency.close()
+    connection.close.assert_called_once_with()
 
 
 def test_create_order_success(

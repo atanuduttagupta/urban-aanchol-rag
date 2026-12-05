@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from backend.app.audit.models import AuditContext
 from backend.app.inventory.inventory_service import InventoryService
 from backend.app.inventory.models import (
     AdminAvailability,
@@ -20,6 +21,11 @@ from backend.app.inventory.models import (
 @pytest.fixture
 def repository():
     return MagicMock()
+
+
+@pytest.fixture
+def audit_context():
+    return AuditContext(actor_id=1, executed_by=None, session_id=None)
 
 
 @pytest.fixture
@@ -202,7 +208,7 @@ def test_reservation_decision_product_not_found(service, repository):
     assert decision.reason == ReservationReason.PRODUCT_NOT_FOUND
 
 
-def test_create_hold_success(service, repository):
+def test_create_hold_success(service, repository, audit_context):
     expected = HoldCreationResult(
         created=True,
         hold_id=101,
@@ -219,6 +225,7 @@ def test_create_hold_success(service, repository):
         quantity=2,
         customer_reference="  CUSTOMER-001  ",
         notes="Customer confirmed on WhatsApp",
+        audit_context=audit_context,
     )
 
     assert result == expected
@@ -227,10 +234,11 @@ def test_create_hold_success(service, repository):
         quantity=2,
         customer_reference="CUSTOMER-001",
         notes="Customer confirmed on WhatsApp",
+        audit_context=audit_context,
     )
 
 
-def test_create_hold_returns_insufficient_stock(service, repository):
+def test_create_hold_returns_insufficient_stock(service, repository, audit_context):
     expected = HoldCreationResult(
         created=False,
         hold_id=None,
@@ -242,13 +250,13 @@ def test_create_hold_returns_insufficient_stock(service, repository):
     )
     repository.create_hold.return_value = expected
 
-    result = service.create_hold("UA-0001", 5, "CUSTOMER-001")
+    result = service.create_hold("UA-0001", 5, "CUSTOMER-001", audit_context=audit_context)
 
     assert result == expected
     assert result.created is False
 
 
-def test_create_hold_returns_product_not_found(service, repository):
+def test_create_hold_returns_product_not_found(service, repository, audit_context):
     expected = HoldCreationResult(
         created=False,
         hold_id=None,
@@ -260,12 +268,12 @@ def test_create_hold_returns_product_not_found(service, repository):
     )
     repository.create_hold.return_value = expected
 
-    result = service.create_hold("UA-9999", 1, "CUSTOMER-001")
+    result = service.create_hold("UA-9999", 1, "CUSTOMER-001", audit_context=audit_context)
 
     assert result == expected
 
 
-def test_create_hold_returns_product_not_available(service, repository):
+def test_create_hold_returns_product_not_available(service, repository, audit_context):
     expected = HoldCreationResult(
         created=False,
         hold_id=None,
@@ -277,48 +285,46 @@ def test_create_hold_returns_product_not_available(service, repository):
     )
     repository.create_hold.return_value = expected
 
-    result = service.create_hold("UA-0016", 1, "CUSTOMER-001")
+    result = service.create_hold("UA-0016", 1, "CUSTOMER-001", audit_context=audit_context)
 
     assert result == expected
 
 
 @pytest.mark.parametrize("quantity", [0, -1])
-def test_create_hold_rejects_non_positive_quantity(service, repository, quantity):
+def test_create_hold_rejects_non_positive_quantity(service, repository, quantity, audit_context):
     with pytest.raises(ValueError, match="greater than zero"):
-        service.create_hold("UA-0001", quantity, "CUSTOMER-001")
+        service.create_hold("UA-0001", quantity, "CUSTOMER-001", audit_context=audit_context)
 
     repository.create_hold.assert_not_called()
 
 
 @pytest.mark.parametrize("quantity", [True, 1.5, "2"])
-def test_create_hold_rejects_non_integer_quantity(service, repository, quantity):
+def test_create_hold_rejects_non_integer_quantity(service, repository, quantity, audit_context):
     with pytest.raises(ValueError, match="must be an integer"):
-        service.create_hold("UA-0001", quantity, "CUSTOMER-001")
+        service.create_hold("UA-0001", quantity, "CUSTOMER-001", audit_context=audit_context)
 
     repository.create_hold.assert_not_called()
 
 
 @pytest.mark.parametrize("product_id", ["", "   "])
-def test_create_hold_rejects_empty_product_id(service, repository, product_id):
+def test_create_hold_rejects_empty_product_id(service, repository, product_id, audit_context):
     with pytest.raises(ValueError, match="Product ID cannot be empty"):
-        service.create_hold(product_id, 1, "CUSTOMER-001")
+        service.create_hold(product_id, 1, "CUSTOMER-001", audit_context=audit_context)
 
     repository.create_hold.assert_not_called()
 
 
 @pytest.mark.parametrize("customer_reference", ["", "   ", None])
-def test_create_hold_rejects_missing_customer_reference(
-    service, repository, customer_reference
-):
+def test_create_hold_rejects_missing_customer_reference(service, repository, customer_reference, audit_context):
     with pytest.raises(ValueError, match="Customer reference is required"):
-        service.create_hold("UA-0001", 1, customer_reference)
+        service.create_hold("UA-0001", 1, customer_reference, audit_context=audit_context)
 
     repository.create_hold.assert_not_called()
 
 
-def test_create_hold_rejects_long_customer_reference(service, repository):
+def test_create_hold_rejects_long_customer_reference(service, repository, audit_context):
     with pytest.raises(ValueError, match="100 characters"):
-        service.create_hold("UA-0001", 1, "C" * 101)
+        service.create_hold("UA-0001", 1, "C" * 101, audit_context=audit_context)
 
     repository.create_hold.assert_not_called()
 
@@ -361,7 +367,7 @@ def test_list_active_holds_rejects_invalid_product_id(service, repository, produ
     repository.list_active_holds.assert_not_called()
 
 
-def test_release_hold_success(service, repository):
+def test_release_hold_success(service, repository, audit_context):
     expected = HoldReleaseResult(
         released=True,
         hold_id=101,
@@ -370,23 +376,27 @@ def test_release_hold_success(service, repository):
     )
     repository.release_hold.return_value = expected
 
-    result = service.release_hold(101)
+    result = service.release_hold(101, audit_context=audit_context)
 
     assert result == expected
-    repository.release_hold.assert_called_once_with(101)
+    repository.release_hold.assert_called_once_with(101, audit_context=audit_context)
 
 
 @pytest.mark.parametrize("hold_id", [0, -1])
-def test_release_hold_rejects_non_positive_id(service, repository, hold_id):
+def test_release_hold_rejects_non_positive_id(
+    service, repository, hold_id, audit_context
+):
     with pytest.raises(ValueError, match="greater than zero"):
-        service.release_hold(hold_id)
+        service.release_hold(hold_id, audit_context=audit_context)
 
     repository.release_hold.assert_not_called()
 
 
 @pytest.mark.parametrize("hold_id", [True, 1.5, "101", None])
-def test_release_hold_rejects_non_integer_id(service, repository, hold_id):
+def test_release_hold_rejects_non_integer_id(
+    service, repository, hold_id, audit_context
+):
     with pytest.raises(ValueError, match="must be an integer"):
-        service.release_hold(hold_id)
+        service.release_hold(hold_id, audit_context=audit_context)
 
     repository.release_hold.assert_not_called()

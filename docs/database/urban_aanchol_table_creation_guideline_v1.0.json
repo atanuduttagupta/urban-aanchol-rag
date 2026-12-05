@@ -1,0 +1,268 @@
+{
+  "document_type": "urban_aanchol_table_creation_guideline",
+  "document_version": "1.0.0",
+  "status": "proposed_project_standard",
+  "project": "Urban Aanchol",
+  "database": {
+    "engine": "PostgreSQL",
+    "schema": "public",
+    "timezone_policy": "Use TIMESTAMPTZ for application event/audit timestamps; store instants, render in user/business timezone at the application boundary.",
+    "migration_policy": {
+      "numbering": "Use the next three-digit migration number and descriptive snake_case filename.",
+      "immutability": "Never edit an already-applied migration. Add a new migration for schema changes.",
+      "transaction_control": "Do not put BEGIN or COMMIT in migration SQL; scripts/run_migrations.py owns the transaction.",
+      "review": "Review SQL, test transactionally with rollback, verify schema, then obtain explicit authorization before production/local persistent application.",
+      "data_safety": "Take and verify a restorable backup before migrations that modify an existing database."
+    }
+  },
+  "naming_conventions": {
+    "tables": "lowercase snake_case, plural names for entity tables, consistent with existing schema.",
+    "columns": "lowercase snake_case.",
+    "primary_key": "Prefer <singular_entity>_id for the surrogate primary-key column; preserve established names where a table already exists.",
+    "foreign_key": "Use the referenced key's exact name and compatible PostgreSQL type.",
+    "foreign_key_constraint": "<table>_<column>_fkey; for composite keys use a concise stable name.",
+    "index": "idx_<table>_<column1>[_<columnN>].",
+    "unique_constraint_or_index": "uq_<table>_<column1>[_<columnN>].",
+    "check_constraint": "ck_<table>_<rule>. ",
+    "sequence": "Prefer identity columns. For a deliberately standalone sequence, use a descriptive <entity_or_purpose>_seq name."
+  },
+  "primary_key_and_surrogate_key": {
+    "default_rule": "Every new entity table should have a primary key. Use a surrogate key by default unless a documented domain-specific reason justifies a natural or composite primary key.",
+    "preferred_surrogate_key": {
+      "column_name": "<singular_entity>_id",
+      "postgresql_type": "BIGINT",
+      "definition": "GENERATED ALWAYS AS IDENTITY",
+      "example": "customer_event_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY"
+    },
+    "exceptions_and_choices": [
+      "For a pure association table, a surrogate BIGINT key is still the default; add a UNIQUE constraint over the participating foreign keys to prevent duplicate associations.",
+      "A composite primary key may be used only when it is the clearest domain key and there is no practical need for a separately addressable row identifier; document the reason.",
+      "Use UUID only when externally generated identifiers, distributed creation, public opaque identifiers, or compatibility with an existing UUID-based domain justify it. Do not change existing key types casually.",
+      "Do not use SERIAL/BIGSERIAL for new columns; use SQL identity columns."
+    ],
+    "foreign_key_type_rule": "The referencing column must use the same PostgreSQL type and compatible semantics as the referenced primary/unique key."
+  },
+  "standard_audit_columns": {
+    "applies_to": "All new business, customer, order, inventory, media, knowledge, and operational tables unless a specific exception is reviewed and recorded.",
+    "columns": [
+      {
+        "name": "created_at",
+        "postgresql_type": "TIMESTAMPTZ",
+        "nullable": false,
+        "default": "CURRENT_TIMESTAMP",
+        "purpose": "Time the row was created."
+      },
+      {
+        "name": "created_by",
+        "postgresql_type": "BIGINT",
+        "nullable": true,
+        "references": "audit_actors(actor_id)",
+        "on_delete": "RESTRICT",
+        "purpose": "Initiating actor: HUMAN, SERVICE, GUEST, or SYSTEM."
+      },
+      {
+        "name": "created_executed_by",
+        "postgresql_type": "BIGINT",
+        "nullable": true,
+        "references": "app_users(user_id)",
+        "on_delete": "RESTRICT",
+        "purpose": "Application identity executing the operation; distinct from the initiating actor."
+      },
+      {
+        "name": "created_session_id",
+        "postgresql_type": "BIGINT",
+        "nullable": true,
+        "references": "app_sessions(session_id)",
+        "on_delete": "RESTRICT",
+        "purpose": "Authenticated human session associated with creation, when applicable."
+      },
+      {
+        "name": "updated_at",
+        "postgresql_type": "TIMESTAMPTZ",
+        "nullable": false,
+        "default": "CURRENT_TIMESTAMP",
+        "purpose": "Time of the most recent application-managed update. The database does not automatically maintain this field."
+      },
+      {
+        "name": "updated_by",
+        "postgresql_type": "BIGINT",
+        "nullable": true,
+        "references": "audit_actors(actor_id)",
+        "on_delete": "RESTRICT",
+        "purpose": "Initiating actor for the most recent update."
+      },
+      {
+        "name": "updated_executed_by",
+        "postgresql_type": "BIGINT",
+        "nullable": true,
+        "references": "app_users(user_id)",
+        "on_delete": "RESTRICT",
+        "purpose": "Application identity executing the most recent update."
+      },
+      {
+        "name": "updated_session_id",
+        "postgresql_type": "BIGINT",
+        "nullable": true,
+        "references": "app_sessions(session_id)",
+        "on_delete": "RESTRICT",
+        "purpose": "Authenticated human session associated with the most recent update, when applicable."
+      },
+      {
+        "name": "attribute1",
+        "postgresql_type": "VARCHAR(255)",
+        "nullable": true,
+        "purpose": "Reserved extension field. Use only with documented semantics; do not store secrets or unnecessary personal data."
+      },
+      {
+        "name": "attribute2",
+        "postgresql_type": "VARCHAR(255)",
+        "nullable": true,
+        "purpose": "Reserved extension field. Use only with documented semantics; do not store secrets or unnecessary personal data."
+      },
+      {
+        "name": "attribute3",
+        "postgresql_type": "VARCHAR(255)",
+        "nullable": true,
+        "purpose": "Reserved extension field. Use only with documented semantics; do not store secrets or unnecessary personal data."
+      },
+      {
+        "name": "attribute4",
+        "postgresql_type": "VARCHAR(255)",
+        "nullable": true,
+        "purpose": "Reserved extension field. Use only with documented semantics; do not store secrets or unnecessary personal data."
+      },
+      {
+        "name": "attribute5",
+        "postgresql_type": "VARCHAR(255)",
+        "nullable": true,
+        "purpose": "Reserved extension field. Use only with documented semantics; do not store secrets or unnecessary personal data."
+      }
+    ],
+    "nullability_policy": "All six actor/execution/session references are nullable at database level to support bootstrap, legacy, guest, service, and no-session operations. Application services must set trusted values when available and must never accept actor IDs supplied directly by an untrusted client.",
+    "timestamp_policy": "Both timestamps are NOT NULL with DEFAULT CURRENT_TIMESTAMP. Application code must explicitly update updated_at during updates; do not assume a database trigger.",
+    "audit_context_policy": [
+      "Resolve audit actor, executing app user, and session on the trusted server side.",
+      "Keep initiating actor and executing application identity separate.",
+      "Guest activity must not be fabricated as an app_users row.",
+      "SYSTEM actor has no app_users row; SERVICE actor maps to a SERVICE app_users row; HUMAN actor maps to a HUMAN app_users row; GUEST actor uses an opaque guest reference.",
+      "The current app_sessions model is for HUMAN sessions. Guest and service session models are separate future scope; therefore session audit references may be NULL for guest, service, and system actions.",
+      "Do not hard-delete referenced audit actors, users, or sessions while audit references exist; FKs use ON DELETE RESTRICT."
+    ]
+  },
+  "audit_actor_model": {
+    "actor_table": "audit_actors",
+    "actor_id": {
+      "postgresql_type": "BIGINT",
+      "generation": "GENERATED ALWAYS AS IDENTITY",
+      "primary_key": true
+    },
+    "actor_types": {
+      "HUMAN": "Linked to a HUMAN row in app_users.",
+      "SERVICE": "Linked to a SERVICE row in app_users.",
+      "GUEST": "Opaque guest reference; no app_users row.",
+      "SYSTEM": "No app_users row and no guest reference."
+    },
+    "integrity_expectations": [
+      "HUMAN and SERVICE actor/user type correspondence is enforced by the composite FK in audit_actors.",
+      "At most one audit actor exists per app user.",
+      "Guest references are unique when present.",
+      "At most one SYSTEM actor exists.",
+      "The SYSTEM actor is bootstrapped with nullable self-audit references."
+    ]
+  },
+  "foreign_key_rules": {
+    "general": [
+      "Every relationship that is required for referential integrity must be represented by a real PostgreSQL FOREIGN KEY, not merely an application convention.",
+      "Reference the exact primary or unique key and use a compatible data type.",
+      "Choose ON DELETE and ON UPDATE actions based on lifecycle semantics; document the choice.",
+      "For audit references, always use ON DELETE RESTRICT.",
+      "Do not add a foreign key to a table merely because two columns have similar names; verify domain ownership and lifecycle."
+    ],
+    "indexing": "PostgreSQL does not automatically create an index on the referencing (child) side of a foreign key. Evaluate an index for each FK based on joins, parent deletes/updates, selectivity, and workload."
+  },
+  "index_rules": {
+    "primary_key": "PostgreSQL creates a unique index for a primary key. Do not create a duplicate index.",
+    "unique": "Use UNIQUE constraints or unique indexes for business uniqueness. Prefer constraints when the rule is a table-level invariant.",
+    "foreign_key": "Consider indexing child FK columns used in joins, filters, or parent delete/update checks. Composite index column order must follow query patterns.",
+    "partial": "Use partial indexes only when the predicate reflects a stable, documented access pattern or invariant.",
+    "expression": "Document expression indexes and ensure application query expressions match them.",
+    "full_text_and_vector": "Preserve specialized GIN/vector indexes and their operator-class/configuration details; do not replace them with generic B-tree assumptions.",
+    "review": "Avoid redundant indexes, especially indexes duplicating a primary key or unique constraint."
+  },
+  "sequence_rules": {
+    "default": "Use GENERATED ALWAYS AS IDENTITY for new numeric surrogate keys. PostgreSQL manages the associated sequence.",
+    "manual_sequences": "Create a standalone sequence only for a business numbering or allocation requirement that cannot be represented by a table identity column.",
+    "documentation": [
+      "Record sequence name, data type, start, increment, min/max, cache, cycle setting, owning table/column if any, and consuming application operation.",
+      "Do not reset, rewind, or reuse sequence values as part of ordinary application logic.",
+      "Do not assume sequence values are gapless or transactional."
+    ]
+  },
+  "sensitive_and_technical_table_policy": {
+    "technical_tables": "For append-only idempotency, cache, embedding, vector, derived, or other technical tables, assess whether the full audit standard is meaningful. An exception requires an explicit rationale, owner, and documentation entry; do not silently omit audit columns.",
+    "existing_approved_exceptions": [
+      {
+        "table": "product_embeddings",
+        "reason": "Derived technical/vector data; retain its existing timestamp behavior without the standard actor/attribute extension."
+      },
+      {
+        "table": "knowledge_chunk_embeddings",
+        "reason": "Derived technical/vector data; retain its existing timestamp behavior without the standard actor/attribute extension."
+      },
+      {
+        "table": "order_idempotency",
+        "reason": "Append-only technical idempotency/control record; retain created_at and do not add updated_at, actor/session, or extension attributes."
+      }
+    ]
+  },
+  "new_table_review_checklist": [
+    "Confirm the table's business purpose, owner, lifecycle, and whether it is a business or technical table.",
+    "Choose a surrogate primary key (BIGINT GENERATED ALWAYS AS IDENTITY by default) and document any exception.",
+    "Define every column with explicit PostgreSQL type, nullability, default, and business meaning.",
+    "Add the complete 13-column audit standard unless an approved exception applies.",
+    "Define all PK, FK, UNIQUE, CHECK, and other required constraints explicitly.",
+    "Choose and document FK delete/update behavior.",
+    "Evaluate indexes for PK/unique keys, foreign keys, lookup patterns, and specialized search needs.",
+    "Record identity/standalone sequence behavior and ownership.",
+    "Add comments for non-obvious columns, constraints, indexes, and sequences.",
+    "Create a new numbered migration; never edit an applied migration.",
+    "Test migration SQL transactionally with rollback before persistent application.",
+    "Add repository/service tests for audit-context population and lifecycle behavior."
+  ],
+  "standard_table_template": {
+    "illustrative_sql": [
+      "CREATE TABLE example_records (",
+      "    example_record_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,",
+      "    -- domain-specific columns go here",
+      "    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+      "    created_by BIGINT NULL REFERENCES audit_actors(actor_id) ON DELETE RESTRICT,",
+      "    created_executed_by BIGINT NULL REFERENCES app_users(user_id) ON DELETE RESTRICT,",
+      "    created_session_id BIGINT NULL REFERENCES app_sessions(session_id) ON DELETE RESTRICT,",
+      "    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,",
+      "    updated_by BIGINT NULL REFERENCES audit_actors(actor_id) ON DELETE RESTRICT,",
+      "    updated_executed_by BIGINT NULL REFERENCES app_users(user_id) ON DELETE RESTRICT,",
+      "    updated_session_id BIGINT NULL REFERENCES app_sessions(session_id) ON DELETE RESTRICT,",
+      "    attribute1 VARCHAR(255) NULL,",
+      "    attribute2 VARCHAR(255) NULL,",
+      "    attribute3 VARCHAR(255) NULL,",
+      "    attribute4 VARCHAR(255) NULL,",
+      "    attribute5 VARCHAR(255) NULL",
+      ");"
+    ],
+    "notes": [
+      "This is a pattern, not a ready-to-run migration; add domain columns, constraints, indexes, comments, and migration-specific details.",
+      "For an existing table, add only missing columns after inspecting the actual schema.",
+      "For updates, application code must set updated_at and trusted updated_* context."
+    ]
+  },
+  "source_basis": {
+    "confirmed_project_decisions": [
+      "Identity/audit architecture decisions approved for migration 031.",
+      "Generalized audit actor model with HUMAN, SERVICE, GUEST, SYSTEM.",
+      "Full 13-column audit standard applied to the eight identity tables and the approved in-scope tables.",
+      "Migration 032 is designed to add 211 columns and 126 FK constraints. Live database verification has not yet been performed.",
+      "Approved exceptions: product_embeddings, knowledge_chunk_embeddings, order_idempotency."
+    ],
+    "caveat": "This guideline describes the approved project standard and future-table default. It does not claim every legacy table has identical key types or identical historical column conventions."
+  }
+}

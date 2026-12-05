@@ -1,5 +1,6 @@
 import re
 
+from backend.app.audit.models import AuditContext
 from backend.app.customers.customer_repository import (
     PostgresCustomerRepository,
 )
@@ -47,8 +48,13 @@ class CustomerService:
     def __init__(
         self,
         repository: PostgresCustomerRepository,
+        audit_context: AuditContext,
     ) -> None:
+        if not isinstance(audit_context, AuditContext):
+            raise ValueError("Invalid audit context")
+
         self.repository = repository
+        self.audit_context = audit_context
 
     @staticmethod
     def _validate_text(
@@ -96,14 +102,22 @@ class CustomerService:
         if phone is None:
             return
 
-        if not re.fullmatch(r"\+?[0-9().\-\s]+", phone):
+        # Stage 1: Reject characters outside the permitted character set.
+        if not re.fullmatch(r"[+0-9().\-\s]+", phone):
             raise ValueError(
                 f"{field_name} contains invalid characters."
             )
 
+        # Stage 2: Require at least one digit.
         if not any("0" <= char <= "9" for char in phone):
             raise ValueError(
                 f"{field_name} must contain at least one digit."
+            )
+
+        # Stage 3: Allow at most one leading plus sign.
+        if not re.fullmatch(r"\+?[0-9().\-\s]+", phone):
+            raise ValueError(
+                f"{field_name} contains invalid characters."
             )
 
     def _normalize_customer_data(
@@ -154,7 +168,10 @@ class CustomerService:
     ) -> Customer:
         normalized = self._normalize_customer_data(customer_data)
 
-        return self.repository.create_customer(normalized)
+        return self.repository.create_customer(
+            normalized,
+            audit_context=self.audit_context,
+        )
 
     def get_customer(self, customer_id: int) -> Customer | None:
         if isinstance(customer_id, bool) or not isinstance(customer_id, int):
@@ -226,4 +243,5 @@ class CustomerService:
         return self.repository.update_customer(
             customer_id,
             normalized,
+            audit_context=self.audit_context,
         )

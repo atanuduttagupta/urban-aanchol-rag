@@ -31,3 +31,7 @@ class ProductPriceNotConfiguredError(OrderBusinessError):
 
 class InsufficientInventoryError(OrderBusinessError):
     """Insufficient available inventory for the requested quantity."""
+
+
+class InvalidOrderStatusTransitionError(OrderBusinessError):
+    """The requested order status transition is not allowed."""
