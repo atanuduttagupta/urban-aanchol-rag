@@ -1,4 +1,3 @@
-
 """Application user validation, normalization, and creation."""
 
 import re
@@ -7,6 +6,7 @@ import phonenumbers
 from phonenumbers import NumberParseException
 from psycopg.errors import UniqueViolation
 
+from backend.app.audit.models import AuditContext
 from backend.app.auth.passwords import hash_password
 from backend.app.auth.user_repository import PostgresUserRepository
 
@@ -139,6 +139,7 @@ class UserService:
     def create_user(
         self,
         *,
+        audit_context: AuditContext,
         user_type: str,
         display_name: str,
         email: str | None = None,
@@ -146,6 +147,8 @@ class UserService:
         password: str | None = None,
     ):
         """Validate and create a HUMAN or SERVICE user."""
+        if not isinstance(audit_context, AuditContext):
+            raise ValueError("A valid audit context is required.")
 
         normalized_data = self.normalize_user_data(
             user_type=user_type,
@@ -170,7 +173,10 @@ class UserService:
         }
 
         try:
-            return self.repository.create_user(user_data)
+            return self.repository.create_user(
+                user_data,
+                audit_context=audit_context,
+            )
 
         except UniqueViolation as exc:
             if exc.diag.constraint_name == "uq_app_users_human_email":
@@ -179,7 +185,6 @@ class UserService:
                 ) from exc
 
             raise
-
 
     def get_user_by_id(self, user_id: int):
         """Retrieve an application user by ID."""
@@ -236,8 +241,13 @@ class UserService:
         self,
         user_id: int,
         is_active: bool,
+        *,
+        audit_context: AuditContext,
     ):
         """Activate or deactivate an application user."""
+        if not isinstance(audit_context, AuditContext):
+            raise ValueError("A valid audit context is required.")
+
         if isinstance(is_active, bool) is False:
             raise ValueError("Account status must be a boolean.")
 
@@ -247,23 +257,36 @@ class UserService:
         if user_id <= 0:
             raise ValueError("User ID must be a positive integer.")
 
-        return self.repository.update_user_status(user_id, is_active)
+        return self.repository.update_user_status(
+            user_id,
+            is_active,
+            audit_context=audit_context,
+        )
 
     def update_password(
         self,
         user_id: int,
         password: str,
+        *,
+        audit_context: AuditContext,
     ):
         """Hash and update a HUMAN user's password."""
+        if not isinstance(audit_context, AuditContext):
+            raise ValueError("A valid audit context is required.")
+
         if isinstance(user_id, bool) or not isinstance(user_id, int):
             raise ValueError("User ID must be a positive integer.")
 
         if user_id <= 0:
             raise ValueError("User ID must be a positive integer.")
 
+        if not isinstance(password, str) or not password:
+            raise ValueError("Password must be a non-empty string.")
+
         password_hash = hash_password(password)
 
         return self.repository.update_password_hash(
             user_id,
             password_hash,
+            audit_context=audit_context,
         )

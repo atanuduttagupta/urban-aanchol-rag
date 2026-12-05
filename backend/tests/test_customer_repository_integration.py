@@ -1,5 +1,7 @@
 import pytest
 
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.customers.customer_repository import (
     PostgresCustomerRepository,
 )
@@ -18,6 +20,14 @@ def isolated_repository():
         try:
             with connection.transaction():
                 repository = PostgresCustomerRepository(connection)
+                system_actor_id = AuditRepository(
+                    connection
+                ).get_active_system_actor_id()
+                repository.audit_context = AuditContext(
+                    actor_id=system_actor_id,
+                    executed_by=None,
+                    session_id=None,
+                )
                 yield repository, connection
 
                 # Roll back every test write.
@@ -40,7 +50,8 @@ def create_test_customer(
             "email": f"customer{suffix}@example.com",
             "bill_to_address": "Kolkata",
             "notes": "Integration test",
-        }
+        },
+        audit_context=repository.audit_context,
     )
 
 
@@ -59,6 +70,19 @@ def test_create_customer(isolated_repository):
     assert customer.created_at is not None
     assert customer.updated_at is not None
 
+    with repository.connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT created_by, created_executed_by, created_session_id
+            FROM customers
+            WHERE customer_id = %s
+            """,
+            (customer.customer_id,),
+        )
+        created_audit = cursor.fetchone()
+
+    assert created_audit == (repository.audit_context.actor_id, None, None)
+
 
 def test_create_customer_with_optional_fields_omitted(
     isolated_repository,
@@ -69,7 +93,8 @@ def test_create_customer_with_optional_fields_omitted(
         {
             "full_name": "Minimal Test Customer",
             "mobile_number": "9876543210",
-        }
+        },
+        audit_context=repository.audit_context,
     )
 
     assert customer.full_name == "Minimal Test Customer"
@@ -179,6 +204,7 @@ def test_update_customer(isolated_repository):
             "whatsapp_number": "9876543212",
             "notes": "Updated notes",
         },
+        audit_context=repository.audit_context,
     )
 
     assert updated is not None
@@ -187,6 +213,19 @@ def test_update_customer(isolated_repository):
     assert updated.whatsapp_number == "9876543212"
     assert updated.notes == "Updated notes"
     assert updated.mobile_number == created.mobile_number
+
+    with repository.connection.cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT updated_by, updated_executed_by, updated_session_id
+            FROM customers
+            WHERE customer_id = %s
+            """,
+            (created.customer_id,),
+        )
+        updated_audit = cursor.fetchone()
+
+    assert updated_audit == (repository.audit_context.actor_id, None, None)
 
 
 def test_update_customer_can_clear_optional_field(
@@ -199,6 +238,7 @@ def test_update_customer_can_clear_optional_field(
     updated = repository.update_customer(
         created.customer_id,
         {"email": None},
+        audit_context=repository.audit_context,
     )
 
     assert updated is not None
@@ -211,6 +251,7 @@ def test_update_unknown_customer_returns_none(isolated_repository):
     result = repository.update_customer(
         -1,
         {"notes": "Unknown customer"},
+        audit_context=repository.audit_context,
     )
 
     assert result is None
@@ -225,6 +266,7 @@ def test_update_customer_rejects_unknown_fields(
         repository.update_customer(
             1,
             {"customer_id": 999},
+            audit_context=repository.audit_context,
         )
 
 
@@ -238,6 +280,7 @@ def test_update_customer_with_no_fields_returns_existing_record(
     result = repository.update_customer(
         created.customer_id,
         {},
+        audit_context=repository.audit_context,
     )
 
     assert result == created

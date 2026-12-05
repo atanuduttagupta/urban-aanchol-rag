@@ -5,7 +5,9 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from backend.app.api.routes import inventory as inventory_route
 from backend.app.api.routes.inventory import get_inventory_service
+from backend.app.audit.models import AuditContext
 from backend.app.inventory.models import (
     CustomerAvailability,
     HoldCreationResult,
@@ -24,8 +26,19 @@ def service():
 
 
 @pytest.fixture
-def client(service):
-    app.dependency_overrides[get_inventory_service] = lambda: service
+def audit_context():
+    return AuditContext(
+        actor_id=777,
+        executed_by=None,
+        session_id=None,
+    )
+
+
+@pytest.fixture
+def client(service, audit_context):
+    app.dependency_overrides[get_inventory_service] = (
+        lambda: (service, audit_context)
+    )
 
     with TestClient(app) as test_client:
         yield test_client
@@ -33,7 +46,7 @@ def client(service):
     app.dependency_overrides.clear()
 
 
-def test_create_hold_success(client, service):
+def test_create_hold_success(client, service, audit_context):
     service.create_hold.return_value = HoldCreationResult(
         created=True,
         hold_id=101,
@@ -59,7 +72,13 @@ def test_create_hold_success(client, service):
     assert response.json()["hold_id"] == 101
     assert response.json()["available_quantity"] == 10
 
-    service.create_hold.assert_called_once()
+    service.create_hold.assert_called_once_with(
+        product_id="UA-0001",
+        quantity=2,
+        customer_reference="CUSTOMER-001",
+        notes="WhatsApp customer",
+        audit_context=audit_context,
+    )
 
 
 def test_create_hold_insufficient_stock(client, service):
@@ -181,7 +200,7 @@ def test_list_active_holds_filtered_by_product(client, service):
     service.list_active_holds.assert_called_once_with("UA-0001")
 
 
-def test_release_hold_success(client, service):
+def test_release_hold_success(client, service, audit_context):
     service.release_hold.return_value = HoldReleaseResult(
         released=True,
         hold_id=101,
@@ -196,7 +215,10 @@ def test_release_hold_success(client, service):
     assert response.json()["hold_id"] == 101
     assert response.json()["reason"] == "HOLD_RELEASED"
 
-    service.release_hold.assert_called_once_with(101)
+    service.release_hold.assert_called_once_with(
+        101,
+        audit_context=audit_context,
+    )
 
 
 def test_release_unknown_hold(client, service):
@@ -225,3 +247,44 @@ def test_release_inactive_hold_returns_conflict(client, service):
 
     assert response.status_code == 409
     assert response.json()["detail"] == "Hold is no longer active."
+
+
+def test_get_inventory_service_builds_system_audit_context(monkeypatch):
+    connection = MagicMock()
+    audit_repository = MagicMock()
+    audit_repository.get_active_system_actor_id.return_value = 777
+    inventory_repository = MagicMock()
+
+    monkeypatch.setattr(
+        inventory_route,
+        "get_database_connection",
+        lambda: connection,
+    )
+    monkeypatch.setattr(
+        inventory_route,
+        "AuditRepository",
+        lambda _connection: audit_repository,
+    )
+    monkeypatch.setattr(
+        inventory_route,
+        "PostgresInventoryRepository",
+        lambda _connection: inventory_repository,
+    )
+
+    dependency = inventory_route.get_inventory_service()
+
+    try:
+        service, audit_context = next(dependency)
+
+        assert isinstance(service, inventory_route.InventoryService)
+        assert audit_context == AuditContext(
+            actor_id=777,
+            executed_by=None,
+            session_id=None,
+        )
+        connection.transaction.assert_called_once_with()
+        audit_repository.get_active_system_actor_id.assert_called_once_with()
+    finally:
+        dependency.close()
+
+    connection.close.assert_called_once_with()

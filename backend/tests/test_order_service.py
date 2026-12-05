@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 
+from backend.app.audit.models import AuditContext
 from backend.app.customers.customer_repository import (
     PostgresCustomerRepository,
 )
@@ -17,6 +18,11 @@ from backend.app.orders.models import (
 )
 from backend.app.orders.order_repository import PostgresOrderRepository
 from backend.app.orders.order_service import OrderService
+
+
+@pytest.fixture
+def audit_context():
+    return AuditContext(actor_id=101, executed_by=None, session_id=None)
 
 
 @pytest.fixture
@@ -47,8 +53,12 @@ def customer_repository(connection):
 
 
 @pytest.fixture
-def service(order_repository, customer_repository):
-    return OrderService(order_repository, customer_repository)
+def service(order_repository, customer_repository, audit_context):
+    return OrderService(
+        order_repository,
+        customer_repository,
+        audit_context=audit_context,
+    )
 
 
 @pytest.fixture
@@ -72,8 +82,13 @@ def order_request():
 def test_order_service_initialization(
     order_repository,
     customer_repository,
+    audit_context,
 ):
-    service = OrderService(order_repository, customer_repository)
+    service = OrderService(
+        order_repository,
+        customer_repository,
+        audit_context=audit_context,
+    )
 
     assert service.order_repository is order_repository
     assert service.customer_repository is customer_repository
@@ -91,9 +106,25 @@ def test_order_service_initialization(
 def test_constructor_rejects_invalid_repositories(
     order_repo,
     customer_repo,
+    audit_context,
 ):
     with pytest.raises(ValueError):
-        OrderService(order_repo, customer_repo)
+        OrderService(
+            order_repo,
+            customer_repo,
+            audit_context=audit_context,
+        )
+
+def test_constructor_rejects_invalid_audit_context(
+    order_repository,
+    customer_repository,
+):
+    with pytest.raises(ValueError, match="Invalid audit context"):
+        OrderService(
+            order_repository,
+            customer_repository,
+            audit_context=None,
+        )
 
 
 # ---------------------------------------------------------
@@ -135,6 +166,7 @@ def test_create_order_success(
         delivery_charge=expected_charge,
         customer_repository=customer_repository,
         idempotency_key=idempotency_key,
+        audit_context=service.audit_context,
     )
 
 
@@ -166,10 +198,12 @@ def test_create_order_rejects_different_database_connections(
     monkeypatch,
 ):
     other_customer_repository = PostgresCustomerRepository(MagicMock())
+    audit_context = AuditContext(actor_id=101)
 
     service = OrderService(
         order_repository,
         other_customer_repository,
+        audit_context=audit_context,
     )
 
     get_charge = MagicMock()

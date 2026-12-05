@@ -8,6 +8,7 @@ from uuid import uuid4
 import pytest
 from psycopg.errors import CheckViolation
 
+from backend.app.audit import AuditContext, AuditRepository
 from backend.app.auth.session_repository import PostgresSessionRepository
 from backend.app.auth.user_repository import PostgresUserRepository
 from backend.app.database.connection import get_database_connection
@@ -58,7 +59,13 @@ def isolated_repository():
         try:
             with connection.transaction():
                 repository = PostgresSessionRepository(connection)
-                yield repository
+                audit_repository = AuditRepository(connection)
+                audit_context = AuditContext(
+                    actor_id=audit_repository.get_active_system_actor_id(),
+                    executed_by=None,
+                    session_id=None,
+                )
+                yield repository, audit_context
 
                 # Roll back every test write.
                 raise RollbackTestTransaction()
@@ -68,7 +75,7 @@ def isolated_repository():
         connection.close()
 
 
-def create_test_human(repository):
+def create_test_human(repository, audit_context):
     user_repository = PostgresUserRepository(
         repository.connection
     )
@@ -81,7 +88,8 @@ def create_test_human(repository):
             "email": f"session-{suffix}@example.com",
             "phone_number": "+919876543210",
             "password_hash": None,
-        }
+        },
+        audit_context=audit_context,
     )
 
 
@@ -90,8 +98,8 @@ def create_test_token_hash():
 
 
 def test_create_session(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     token_hash = create_test_token_hash()
     expires_at = datetime.now(UTC) + timedelta(days=7)
@@ -101,6 +109,7 @@ def test_create_session(isolated_repository):
         token_hash=token_hash,
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     assert session.session_id > 0
@@ -112,11 +121,14 @@ def test_create_session(isolated_repository):
     assert session.revoked_at is None
     assert session.created_at is not None
     assert session.updated_at is not None
+    assert session.created_by == audit_context.actor_id
+    assert session.created_executed_by is None
+    assert session.created_session_id is None
 
 
 def test_get_session_by_token_hash(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     token_hash = create_test_token_hash()
     expires_at = datetime.now(UTC) + timedelta(days=7)
@@ -126,6 +138,7 @@ def test_get_session_by_token_hash(isolated_repository):
         token_hash=token_hash,
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     result = repository.get_session_by_token_hash(token_hash)
@@ -138,8 +151,8 @@ def test_get_session_by_token_hash(isolated_repository):
 
 
 def test_revoke_session(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     token_hash = create_test_token_hash()
 
@@ -148,9 +161,13 @@ def test_revoke_session(isolated_repository):
         token_hash=token_hash,
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
-    revoked = repository.revoke_session(session.session_id)
+    revoked = repository.revoke_session(
+        session.session_id,
+        audit_context=audit_context,
+    )
 
     assert revoked is True
 
@@ -158,11 +175,14 @@ def test_revoke_session(isolated_repository):
 
     assert result is not None
     assert result.session.revoked_at is not None
+    assert result.session.updated_by == audit_context.actor_id
+    assert result.session.updated_executed_by is None
+    assert result.session.updated_session_id is None
 
 
 def test_revoke_all_user_sessions(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     expires_at = datetime.now(UTC) + timedelta(days=7)
 
@@ -171,6 +191,7 @@ def test_revoke_all_user_sessions(isolated_repository):
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     second = repository.create_session(
@@ -178,10 +199,12 @@ def test_revoke_all_user_sessions(isolated_repository):
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     revoked_count = repository.revoke_all_user_sessions(
-        user.user_id
+        user.user_id,
+        audit_context=audit_context,
     )
 
     assert revoked_count == 2
@@ -195,16 +218,26 @@ def test_revoke_all_user_sessions(isolated_repository):
 
     assert first_result.session.revoked_at is not None
     assert second_result.session.revoked_at is not None
+    assert first_result.session.updated_by == audit_context.actor_id
+    assert second_result.session.updated_by == audit_context.actor_id
+    assert first_result.session.updated_executed_by is None
+    assert second_result.session.updated_executed_by is None
+    assert first_result.session.updated_session_id is None
+    assert second_result.session.updated_session_id is None
 
 
 def test_create_session_rejects_inactive_user(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     user_repository = PostgresUserRepository(
         repository.connection
     )
-    user_repository.update_user_status(user.user_id, False)
+    user_repository.update_user_status(
+        user.user_id,
+        False,
+        audit_context=audit_context,
+    )
 
     with pytest.raises(
         ValueError,
@@ -215,24 +248,27 @@ def test_create_session_rejects_inactive_user(isolated_repository):
             token_hash=create_test_token_hash(),
             authentication_method="LOCAL",
             expires_at=datetime.now(UTC) + timedelta(days=7),
+            audit_context=audit_context,
         )
 
 
 def test_update_last_activity(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     session = repository.create_session(
         user_id=user.user_id,
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     original_activity = session.last_activity_at
 
     updated = repository.update_last_activity(
-        session.session_id
+        session.session_id,
+        audit_context=audit_context,
     )
 
     assert updated is True
@@ -243,19 +279,23 @@ def test_update_last_activity(isolated_repository):
 
     assert result is not None
     assert result.session.last_activity_at >= original_activity
+    assert result.session.updated_by == audit_context.actor_id
+    assert result.session.updated_executed_by is None
+    assert result.session.updated_session_id is None
 
 
 def test_update_last_activity_rejects_expired_session(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     session = repository.create_session(
         user_id=user.user_id,
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     # Age the session and expire it while preserving
@@ -273,7 +313,8 @@ def test_update_last_activity_rejects_expired_session(
         )
 
     updated = repository.update_last_activity(
-        session.session_id
+        session.session_id,
+        audit_context=audit_context,
     )
 
     assert updated is False
@@ -282,28 +323,33 @@ def test_update_last_activity_rejects_expired_session(
 def test_update_last_activity_rejects_revoked_session(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     session = repository.create_session(
         user_id=user.user_id,
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
-    repository.revoke_session(session.session_id)
+    repository.revoke_session(
+        session.session_id,
+        audit_context=audit_context,
+    )
 
     updated = repository.update_last_activity(
-        session.session_id
+        session.session_id,
+        audit_context=audit_context,
     )
 
     assert updated is False
 
 
 def test_multiple_simultaneous_sessions(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     expires_at = datetime.now(UTC) + timedelta(days=7)
 
@@ -312,6 +358,7 @@ def test_multiple_simultaneous_sessions(isolated_repository):
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     second = repository.create_session(
@@ -319,6 +366,7 @@ def test_multiple_simultaneous_sessions(isolated_repository):
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     assert first.session_id != second.session_id
@@ -338,8 +386,8 @@ def test_multiple_simultaneous_sessions(isolated_repository):
 def test_revoke_one_session_preserves_other_session(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     expires_at = datetime.now(UTC) + timedelta(days=7)
 
@@ -348,6 +396,7 @@ def test_revoke_one_session_preserves_other_session(
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     second = repository.create_session(
@@ -355,9 +404,13 @@ def test_revoke_one_session_preserves_other_session(
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
-    assert repository.revoke_session(first.session_id) is True
+    assert repository.revoke_session(
+        first.session_id,
+        audit_context=audit_context,
+    ) is True
 
     first_result = repository.get_session_by_token_hash(
         first.token_hash
@@ -371,8 +424,8 @@ def test_revoke_one_session_preserves_other_session(
 
 
 def test_duplicate_token_hash_is_rejected(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     token_hash = create_test_token_hash()
     expires_at = datetime.now(UTC) + timedelta(days=7)
@@ -382,6 +435,7 @@ def test_duplicate_token_hash_is_rejected(isolated_repository):
         token_hash=token_hash,
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     from psycopg.errors import UniqueViolation
@@ -392,12 +446,13 @@ def test_duplicate_token_hash_is_rejected(isolated_repository):
             token_hash=token_hash,
             authentication_method="LOCAL",
             expires_at=expires_at,
+            audit_context=audit_context,
         )
 
 
 def test_rotate_session(isolated_repository):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     old_token_hash = create_test_token_hash()
     new_token_hash = create_test_token_hash()
@@ -409,6 +464,7 @@ def test_rotate_session(isolated_repository):
         token_hash=old_token_hash,
         authentication_method="LOCAL",
         expires_at=original_expiry,
+        audit_context=audit_context,
     )
 
     # Make the session older than 24 hours while keeping
@@ -426,6 +482,7 @@ def test_rotate_session(isolated_repository):
     replacement = repository.rotate_session(
         session_id=original.session_id,
         new_token_hash=new_token_hash,
+        audit_context=audit_context,
     )
 
     assert replacement is not None
@@ -444,13 +501,19 @@ def test_rotate_session(isolated_repository):
     assert old_result.session.revoked_at is not None
     assert new_result.session.revoked_at is None
     assert new_result.session.expires_at == original_expiry
+    assert new_result.session.created_by == audit_context.actor_id
+    assert new_result.session.created_executed_by is None
+    assert new_result.session.created_session_id is None
+    assert old_result.session.updated_by == audit_context.actor_id
+    assert old_result.session.updated_executed_by is None
+    assert old_result.session.updated_session_id is None
 
 
 def test_rotate_session_rejects_recent_session(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     old_token_hash = create_test_token_hash()
     new_token_hash = create_test_token_hash()
@@ -460,11 +523,13 @@ def test_rotate_session_rejects_recent_session(
         token_hash=old_token_hash,
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     replacement = repository.rotate_session(
         session_id=original.session_id,
         new_token_hash=new_token_hash,
+        audit_context=audit_context,
     )
 
     assert replacement is None
@@ -483,8 +548,8 @@ def test_rotate_session_rejects_recent_session(
 def test_rotate_session_rejects_idle_session(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     old_token_hash = create_test_token_hash()
     new_token_hash = create_test_token_hash()
@@ -494,6 +559,7 @@ def test_rotate_session_rejects_idle_session(
         token_hash=old_token_hash,
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     # Make the session older than 24 hours but idle
@@ -513,6 +579,7 @@ def test_rotate_session_rejects_idle_session(
     replacement = repository.rotate_session(
         session_id=original.session_id,
         new_token_hash=new_token_hash,
+        audit_context=audit_context,
     )
 
     assert replacement is None
@@ -531,8 +598,8 @@ def test_rotate_session_rejects_idle_session(
 def test_rotate_session_rejects_expired_session(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     old_token_hash = create_test_token_hash()
     new_token_hash = create_test_token_hash()
@@ -542,6 +609,7 @@ def test_rotate_session_rejects_expired_session(
         token_hash=old_token_hash,
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     # Make the session older than 24 hours and expired,
@@ -562,6 +630,7 @@ def test_rotate_session_rejects_expired_session(
     replacement = repository.rotate_session(
         session_id=original.session_id,
         new_token_hash=new_token_hash,
+        audit_context=audit_context,
     )
 
     assert replacement is None
@@ -580,8 +649,8 @@ def test_rotate_session_rejects_expired_session(
 def test_rotate_session_rejects_inactive_user(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     old_token_hash = create_test_token_hash()
     new_token_hash = create_test_token_hash()
@@ -591,16 +660,22 @@ def test_rotate_session_rejects_inactive_user(
         token_hash=old_token_hash,
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     user_repository = PostgresUserRepository(
         repository.connection
     )
-    user_repository.update_user_status(user.user_id, False)
+    user_repository.update_user_status(
+        user.user_id,
+        False,
+        audit_context=audit_context,
+    )
 
     replacement = repository.rotate_session(
         session_id=original.session_id,
         new_token_hash=new_token_hash,
+        audit_context=audit_context,
     )
 
     assert replacement is None
@@ -619,8 +694,8 @@ def test_rotate_session_rejects_inactive_user(
 def test_deactivating_user_revokes_all_sessions(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     expires_at = datetime.now(UTC) + timedelta(days=7)
 
@@ -629,6 +704,7 @@ def test_deactivating_user_revokes_all_sessions(
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     second = repository.create_session(
@@ -636,6 +712,7 @@ def test_deactivating_user_revokes_all_sessions(
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     user_repository = PostgresUserRepository(
@@ -645,6 +722,7 @@ def test_deactivating_user_revokes_all_sessions(
     updated = user_repository.update_user_status(
         user.user_id,
         False,
+        audit_context=audit_context,
     )
 
     assert updated is not None
@@ -659,13 +737,15 @@ def test_deactivating_user_revokes_all_sessions(
 
     assert first_result.session.revoked_at is not None
     assert second_result.session.revoked_at is not None
+    assert first_result.session.updated_by == audit_context.actor_id
+    assert second_result.session.updated_by == audit_context.actor_id
 
 
 def test_password_change_revokes_all_sessions(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     expires_at = datetime.now(UTC) + timedelta(days=7)
 
@@ -674,6 +754,7 @@ def test_password_change_revokes_all_sessions(
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     second = repository.create_session(
@@ -681,6 +762,7 @@ def test_password_change_revokes_all_sessions(
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=expires_at,
+        audit_context=audit_context,
     )
 
     user_repository = PostgresUserRepository(
@@ -690,6 +772,7 @@ def test_password_change_revokes_all_sessions(
     updated = user_repository.update_password_hash(
         user.user_id,
         "$argon2id$integration-test-new-password",
+        audit_context=audit_context,
     )
 
     assert updated is not None
@@ -706,19 +789,22 @@ def test_password_change_revokes_all_sessions(
 
     assert first_result.session.revoked_at is not None
     assert second_result.session.revoked_at is not None
+    assert first_result.session.updated_by == audit_context.actor_id
+    assert second_result.session.updated_by == audit_context.actor_id
 
 
 def test_deactivation_rolls_back_if_session_revocation_fails(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     session = repository.create_session(
         user_id=user.user_id,
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     # Temporarily prevent revocation for this user's sessions.
@@ -744,6 +830,7 @@ def test_deactivation_rolls_back_if_session_revocation_fails(
         user_repository.update_user_status(
             user.user_id,
             False,
+            audit_context=audit_context,
         )
 
     # The user update must have rolled back.
@@ -762,14 +849,15 @@ def test_deactivation_rolls_back_if_session_revocation_fails(
 def test_password_change_rolls_back_if_session_revocation_fails(
     isolated_repository,
 ):
-    repository = isolated_repository
-    user = create_test_human(repository)
+    repository, audit_context = isolated_repository
+    user = create_test_human(repository, audit_context)
 
     session = repository.create_session(
         user_id=user.user_id,
         token_hash=create_test_token_hash(),
         authentication_method="LOCAL",
         expires_at=datetime.now(UTC) + timedelta(days=7),
+        audit_context=audit_context,
     )
 
     constraint_name = f"test_prevent_password_revoke_{user.user_id}"
@@ -796,6 +884,7 @@ def test_password_change_rolls_back_if_session_revocation_fails(
         user_repository.update_password_hash(
             user.user_id,
             new_password_hash,
+            audit_context=audit_context,
         )
 
     # Password update must have rolled back.

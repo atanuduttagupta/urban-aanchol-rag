@@ -3,6 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from backend.app.audit.models import AuditContext
 from backend.app.customers.customer_service import CustomerService
 from backend.app.customers.models import Customer
 
@@ -12,9 +13,12 @@ def repository():
     return MagicMock()
 
 
+AUDIT_CONTEXT = AuditContext(actor_id=101, executed_by=None, session_id=None)
+
+
 @pytest.fixture
 def service(repository):
-    return CustomerService(repository)
+    return CustomerService(repository, audit_context=AUDIT_CONTEXT)
 
 
 @pytest.fixture
@@ -56,6 +60,7 @@ def test_create_customer_success(service, repository, customer):
     data = repository.create_customer.call_args.args[0]
     assert data["full_name"] == "Test Customer"
     assert data["mobile_number"] == "9876543210"
+    assert repository.create_customer.call_args.kwargs["audit_context"] == AUDIT_CONTEXT
 
 
 @pytest.mark.parametrize(
@@ -143,22 +148,22 @@ def test_create_customer_accepts_valid_phone_formats(
     repository.create_customer.assert_called_once()
 
 
-    @pytest.mark.parametrize(
-        "field",
-        ["mobile_number", "whatsapp_number", "bill_to_phone", "ship_to_phone"],
-    )
-    @pytest.mark.parametrize("phone", ["++++", "---", "()"])
-    def test_create_customer_rejects_phone_without_digits(
-        service, repository, field, phone
-    ):
-        with pytest.raises(ValueError, match="at least one digit"):
-            service.create_customer({
-                "full_name": "Test Customer",
-                "mobile_number": "9876543210",
-                field: phone,
-            })
+@pytest.mark.parametrize(
+    "field",
+    ["mobile_number", "whatsapp_number", "bill_to_phone", "ship_to_phone"],
+)
+@pytest.mark.parametrize("phone", ["++++", "---", "()"])
+def test_create_customer_rejects_phone_without_digits(
+    service, repository, field, phone
+):
+    with pytest.raises(ValueError, match="at least one digit"):
+        service.create_customer({
+            "full_name": "Test Customer",
+            "mobile_number": "9876543210",
+            field: phone,
+        })
 
-        repository.create_customer.assert_not_called()
+    repository.create_customer.assert_not_called()
 
 
 def test_create_customer_accepts_optional_fields(service, repository, customer):
@@ -176,6 +181,7 @@ def test_create_customer_accepts_optional_fields(service, repository, customer):
     assert data["whatsapp_number"] is None
     assert data["email"] is None
     assert data["notes"] == "WhatsApp customer"
+    assert repository.create_customer.call_args.kwargs["audit_context"] == AUDIT_CONTEXT
 
 
 def test_create_customer_rejects_unknown_fields(service, repository):
@@ -249,6 +255,7 @@ def test_update_customer_partial_success(service, repository, customer):
     repository.update_customer.assert_called_once_with(
         1,
         {"whatsapp_number": "9876543211"},
+        audit_context=AUDIT_CONTEXT,
     )
 
 
@@ -278,6 +285,7 @@ def test_update_customer_can_clear_optional_field(service, repository, customer)
     repository.update_customer.assert_called_once_with(
         1,
         {"email": None},
+        audit_context=AUDIT_CONTEXT,
     )
 
 

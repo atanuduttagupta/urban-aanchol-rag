@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from psycopg import Connection
 
+from backend.app.audit import AuditContext
 from backend.app.auth.session_models import (
     Session,
     SessionValidationRecord,
@@ -59,6 +60,8 @@ class PostgresSessionRepository:
         token_hash: str,
         authentication_method: str,
         expires_at: datetime,
+        *,
+        audit_context: AuditContext,
     ) -> Session:
         """Create a new session for an active HUMAN user."""
         with self.connection.transaction():
@@ -90,9 +93,12 @@ class PostgresSessionRepository:
                         user_id,
                         token_hash,
                         authentication_method,
-                        expires_at
+                        expires_at,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     RETURNING {SESSION_COLUMNS}
                     """,
                     (
@@ -100,6 +106,9 @@ class PostgresSessionRepository:
                         token_hash,
                         authentication_method,
                         expires_at,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
                 row = cursor.fetchone()
@@ -134,13 +143,21 @@ class PostgresSessionRepository:
 
         return session_validation_record_from_row(row)
 
-    def update_last_activity(self, session_id: int) -> bool:
+    def update_last_activity(
+        self,
+        session_id: int,
+        *,
+        audit_context: AuditContext,
+    ) -> bool:
         """Update activity for an active, unexpired session."""
         sql = """
             UPDATE app_sessions
             SET
                 last_activity_at = CURRENT_TIMESTAMP,
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = CURRENT_TIMESTAMP,
+                updated_by = %s,
+                updated_executed_by = %s,
+                updated_session_id = %s
             WHERE session_id = %s
               AND revoked_at IS NULL
               AND expires_at > CURRENT_TIMESTAMP
@@ -148,46 +165,87 @@ class PostgresSessionRepository:
 
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
-                cursor.execute(sql, (session_id,))
+                cursor.execute(
+                    sql,
+                    (
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                        session_id,
+                    ),
+                )
                 return cursor.rowcount == 1
 
-    def revoke_session(self, session_id: int) -> bool:
+    def revoke_session(
+        self,
+        session_id: int,
+        *,
+        audit_context: AuditContext,
+    ) -> bool:
         """Revoke one active session."""
         sql = """
             UPDATE app_sessions
             SET
                 revoked_at = CURRENT_TIMESTAMP,
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = CURRENT_TIMESTAMP,
+                updated_by = %s,
+                updated_executed_by = %s,
+                updated_session_id = %s
             WHERE session_id = %s
               AND revoked_at IS NULL
         """
 
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
-                cursor.execute(sql, (session_id,))
+                cursor.execute(
+                    sql,
+                    (
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                        session_id,
+                    ),
+                )
                 return cursor.rowcount == 1
 
-    def revoke_all_user_sessions(self, user_id: int) -> int:
+    def revoke_all_user_sessions(
+        self,
+        user_id: int,
+        *,
+        audit_context: AuditContext,
+    ) -> int:
         """Revoke all active sessions belonging to a user."""
         sql = """
             UPDATE app_sessions
             SET
                 revoked_at = CURRENT_TIMESTAMP,
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = CURRENT_TIMESTAMP,
+                updated_by = %s,
+                updated_executed_by = %s,
+                updated_session_id = %s
             WHERE user_id = %s
               AND revoked_at IS NULL
         """
 
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
-                cursor.execute(sql, (user_id,))
+                cursor.execute(
+                    sql,
+                    (
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                        user_id,
+                    ),
+                )
                 return cursor.rowcount
-
 
     def rotate_session(
         self,
         session_id: int,
         new_token_hash: str,
+        *,
+        audit_context: AuditContext,
     ) -> Session | None:
         """Atomically rotate an eligible HUMAN session."""
         with self.connection.transaction():
@@ -212,7 +270,7 @@ class PostgresSessionRepository:
 
                 user_id, user_type, user_is_active = user_row
                 if user_type != "HUMAN" or not user_is_active:
-                    return None                
+                    return None
 
                 cursor.execute(
                     """
@@ -274,9 +332,12 @@ class PostgresSessionRepository:
                         token_hash,
                         authentication_method,
                         last_activity_at,
-                        expires_at
+                        expires_at,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING
                         session_id,
                         user_id,
@@ -302,6 +363,9 @@ class PostgresSessionRepository:
                         authentication_method,
                         now,
                         expires_at,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
                 replacement_row = cursor.fetchone()
@@ -311,11 +375,19 @@ class PostgresSessionRepository:
                     UPDATE app_sessions
                     SET
                         revoked_at = clock_timestamp(),
-                        updated_at = clock_timestamp()
+                        updated_at = clock_timestamp(),
+                        updated_by = %s,
+                        updated_executed_by = %s,
+                        updated_session_id = %s
                     WHERE session_id = %s
                       AND revoked_at IS NULL
                     """,
-                    (session_id,),
+                    (
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                        session_id,
+                    ),
                 )
 
                 if cursor.rowcount != 1:

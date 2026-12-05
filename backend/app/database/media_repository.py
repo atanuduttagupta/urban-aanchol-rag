@@ -3,11 +3,18 @@ from collections.abc import Iterable
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from backend.app.audit.models import AuditContext
+
 
 def insert_product_media(
     connection: Connection,
     products: Iterable[dict],
+    *,
+    audit_context: AuditContext,
 ) -> dict[str, int]:
+    if not isinstance(audit_context, AuditContext):
+        raise TypeError("audit_context must be an AuditContext instance")
+
     counts = {
         "images": 0,
         "videos": 0,
@@ -34,9 +41,12 @@ def insert_product_media(
                         media_url,
                         source,
                         status,
-                        metadata
+                        metadata,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                     RETURNING media_id
                     """,
                     (
@@ -45,6 +55,9 @@ def insert_product_media(
                         "Excel Catalogue",
                         "Active",
                         Jsonb({}),
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
 
@@ -56,9 +69,12 @@ def insert_product_media(
                         product_id,
                         media_id,
                         relationship_type,
-                        sort_order
+                        sort_order,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s)
                     ON CONFLICT (
                         product_id,
                         media_id,
@@ -70,6 +86,9 @@ def insert_product_media(
                         media_id,
                         "primary",
                         1,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
 

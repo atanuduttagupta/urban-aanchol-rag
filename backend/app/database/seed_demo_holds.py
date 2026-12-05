@@ -1,6 +1,7 @@
-
 import argparse
 
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.database.connection import get_database_connection
 
 DEMO_HOLDS = [
@@ -29,6 +30,17 @@ def seed_demo_holds(apply: bool = False) -> None:
     connection = get_database_connection()
 
     try:
+        # Keep actor lookup and any seed writes in the same caller-owned
+        # transaction. The existing commit/rollback boundary remains intact.
+        system_actor_id = AuditRepository(
+            connection
+        ).get_active_system_actor_id()
+        audit_context = AuditContext(
+            actor_id=system_actor_id,
+            executed_by=None,
+            session_id=None,
+        )
+
         with connection.cursor() as cursor:
             product_ids = [
                 hold["product_id"] for hold in DEMO_HOLDS
@@ -137,9 +149,12 @@ def seed_demo_holds(apply: bool = False) -> None:
                         customer_reference,
                         quantity,
                         status,
-                        notes
+                        notes,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s, 'Active', %s)
+                    VALUES (%s, %s, %s, 'Active', %s, %s, %s, %s)
                     RETURNING hold_id
                     """,
                     (
@@ -147,6 +162,9 @@ def seed_demo_holds(apply: bool = False) -> None:
                         hold["customer_reference"],
                         hold["quantity"],
                         hold["notes"],
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
 

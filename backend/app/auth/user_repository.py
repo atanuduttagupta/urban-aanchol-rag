@@ -1,8 +1,8 @@
-
 """PostgreSQL repository for application users."""
 
 from psycopg import Connection
 
+from backend.app.audit import AuditContext
 from backend.app.auth.models import AppUser
 
 USER_COLUMNS = """
@@ -51,6 +51,8 @@ class PostgresUserRepository:
     def create_user(
         self,
         user_data: dict[str, str | None],
+        *,
+        audit_context: AuditContext,
     ) -> AppUser:
         invalid_fields = set(user_data) - set(USER_DATA_FIELDS)
 
@@ -62,9 +64,21 @@ class PostgresUserRepository:
         if missing_fields:
             raise ValueError("Missing required user creation fields.")
 
-        columns = ", ".join(USER_DATA_FIELDS)
-        placeholders = ", ".join(["%s"] * len(USER_DATA_FIELDS))
-        values = tuple(user_data[field] for field in USER_DATA_FIELDS)
+        columns = ", ".join(
+            (
+                *USER_DATA_FIELDS,
+                "created_by",
+                "created_executed_by",
+                "created_session_id",
+            )
+        )
+        placeholders = ", ".join(["%s"] * (len(USER_DATA_FIELDS) + 3))
+        values = (
+            *(user_data[field] for field in USER_DATA_FIELDS),
+            audit_context.actor_id,
+            audit_context.executed_by,
+            audit_context.session_id,
+        )
 
         sql = f"""
             INSERT INTO app_users ({columns})
@@ -164,19 +178,33 @@ class PostgresUserRepository:
         self,
         user_id: int,
         is_active: bool,
+        *,
+        audit_context: AuditContext,
     ) -> AppUser | None:
         sql = f"""
             UPDATE app_users
             SET
                 is_active = %s,
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = CURRENT_TIMESTAMP,
+                updated_by = %s,
+                updated_executed_by = %s,
+                updated_session_id = %s
             WHERE user_id = %s
             RETURNING {USER_COLUMNS}
         """
 
+        audit_values = (
+            audit_context.actor_id,
+            audit_context.executed_by,
+            audit_context.session_id,
+        )
+
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
-                cursor.execute(sql, (is_active, user_id))
+                cursor.execute(
+                    sql,
+                    (is_active, *audit_values, user_id),
+                )
                 row = cursor.fetchone()
 
                 if row is not None and not is_active:
@@ -185,11 +213,14 @@ class PostgresUserRepository:
                         UPDATE app_sessions
                         SET
                             revoked_at = CURRENT_TIMESTAMP,
-                            updated_at = CURRENT_TIMESTAMP
+                            updated_at = CURRENT_TIMESTAMP,
+                            updated_by = %s,
+                            updated_executed_by = %s,
+                            updated_session_id = %s
                         WHERE user_id = %s
                           AND revoked_at IS NULL
                         """,
-                        (user_id,),
+                        (*audit_values, user_id),
                     )
 
         if row is None:
@@ -201,20 +232,34 @@ class PostgresUserRepository:
         self,
         user_id: int,
         password_hash: str | None,
+        *,
+        audit_context: AuditContext,
     ) -> AppUser | None:
         sql = f"""
             UPDATE app_users
             SET
                 password_hash = %s,
-                updated_at = CURRENT_TIMESTAMP
+                updated_at = CURRENT_TIMESTAMP,
+                updated_by = %s,
+                updated_executed_by = %s,
+                updated_session_id = %s
             WHERE user_id = %s
               AND user_type = 'HUMAN'
             RETURNING {USER_COLUMNS}
         """
 
+        audit_values = (
+            audit_context.actor_id,
+            audit_context.executed_by,
+            audit_context.session_id,
+        )
+
         with self.connection.transaction():
             with self.connection.cursor() as cursor:
-                cursor.execute(sql, (password_hash, user_id))
+                cursor.execute(
+                    sql,
+                    (password_hash, *audit_values, user_id),
+                )
                 row = cursor.fetchone()
 
                 if row is not None:
@@ -223,15 +268,17 @@ class PostgresUserRepository:
                         UPDATE app_sessions
                         SET
                             revoked_at = CURRENT_TIMESTAMP,
-                            updated_at = CURRENT_TIMESTAMP
+                            updated_at = CURRENT_TIMESTAMP,
+                            updated_by = %s,
+                            updated_executed_by = %s,
+                            updated_session_id = %s
                         WHERE user_id = %s
                           AND revoked_at IS NULL
                         """,
-                        (user_id,),
+                        (*audit_values, user_id),
                     )
 
         if row is None:
             return None
 
         return user_from_row(row)
-

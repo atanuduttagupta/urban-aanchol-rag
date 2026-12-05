@@ -1,10 +1,10 @@
-
 """Unit tests for application user service operations."""
 
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from backend.app.audit import AuditContext
 from backend.app.auth.user_service import UserService
 
 
@@ -16,6 +16,15 @@ def repository():
 @pytest.fixture
 def service(repository):
     return UserService(repository)
+
+
+@pytest.fixture
+def audit_context():
+    return AuditContext(
+        actor_id=101,
+        executed_by=202,
+        session_id=303,
+    )
 
 
 def test_get_user_by_id(service, repository):
@@ -97,20 +106,33 @@ def test_list_users_rejects_invalid_arguments(
     repository.list_users.assert_not_called()
 
 
-def test_update_user_status(service, repository):
-    service.update_user_status(10, False)
+def test_update_user_status(service, repository, audit_context):
+    service.update_user_status(
+        10,
+        False,
+        audit_context=audit_context,
+    )
 
-    repository.update_user_status.assert_called_once_with(10, False)
+    repository.update_user_status.assert_called_once_with(
+        10,
+        False,
+        audit_context=audit_context,
+    )
 
 
 @pytest.mark.parametrize("user_id", [0, -1, None, "10", True])
 def test_update_user_status_rejects_invalid_id(
     service,
     repository,
+    audit_context,
     user_id,
 ):
     with pytest.raises(ValueError, match="User ID"):
-        service.update_user_status(user_id, False)
+        service.update_user_status(
+            user_id,
+            False,
+            audit_context=audit_context,
+        )
 
     repository.update_user_status.assert_not_called()
 
@@ -119,34 +141,53 @@ def test_update_user_status_rejects_invalid_id(
 def test_update_user_status_rejects_non_boolean_status(
     service,
     repository,
+    audit_context,
     is_active,
 ):
     with pytest.raises(ValueError, match="boolean"):
-        service.update_user_status(10, is_active)
+        service.update_user_status(
+            10,
+            is_active,
+            audit_context=audit_context,
+        )
 
     repository.update_user_status.assert_not_called()
 
 
-def test_update_password_hashes_password(service, repository):
+def test_update_password_hashes_password(
+    service,
+    repository,
+    audit_context,
+):
     with patch(
         "backend.app.auth.user_service.hash_password",
         return_value="$argon2id$test-hash",
     ) as hash_mock:
-        service.update_password(10, "NewPassword123!")
+        service.update_password(
+            10,
+            "NewPassword123!",
+            audit_context=audit_context,
+        )
 
     hash_mock.assert_called_once_with("NewPassword123!")
     repository.update_password_hash.assert_called_once_with(
         10,
         "$argon2id$test-hash",
+        audit_context=audit_context,
     )
 
 
 def test_update_password_rejects_invalid_user_id(
     service,
     repository,
+    audit_context,
 ):
     with pytest.raises(ValueError, match="User ID"):
-        service.update_password(0, "NewPassword123!")
+        service.update_password(
+            0,
+            "NewPassword123!",
+            audit_context=audit_context,
+        )
 
     repository.update_password_hash.assert_not_called()
 
@@ -154,9 +195,14 @@ def test_update_password_rejects_invalid_user_id(
 def test_update_password_rejects_empty_password(
     service,
     repository,
+    audit_context,
 ):
     with pytest.raises(ValueError, match="non-empty"):
-        service.update_password(10, "")
+        service.update_password(
+            10,
+            "",
+            audit_context=audit_context,
+        )
 
     repository.update_password_hash.assert_not_called()
 
@@ -164,6 +210,7 @@ def test_update_password_rejects_empty_password(
 def test_update_password_never_sends_plaintext_to_repository(
     service,
     repository,
+    audit_context,
 ):
     plaintext = "NewPassword123!"
 
@@ -171,7 +218,11 @@ def test_update_password_never_sends_plaintext_to_repository(
         "backend.app.auth.user_service.hash_password",
         return_value="$argon2id$hashed-value",
     ):
-        service.update_password(10, plaintext)
+        service.update_password(
+            10,
+            plaintext,
+            audit_context=audit_context,
+        )
 
     repository_password = (
         repository.update_password_hash.call_args.args[1]
@@ -179,3 +230,7 @@ def test_update_password_never_sends_plaintext_to_repository(
 
     assert repository_password != plaintext
     assert repository_password == "$argon2id$hashed-value"
+    assert (
+        repository.update_password_hash.call_args.kwargs["audit_context"]
+        is audit_context
+    )

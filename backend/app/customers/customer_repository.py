@@ -1,5 +1,6 @@
 from psycopg import Connection, Cursor
 
+from backend.app.audit.models import AuditContext
 from backend.app.customers.models import Customer
 
 CUSTOMER_COLUMNS = """
@@ -55,11 +56,23 @@ class PostgresCustomerRepository:
     def create_customer(
         self,
         customer_data: dict[str, str | None],
+        *,
+        audit_context: AuditContext,
     ) -> Customer:
-        columns = ", ".join(CUSTOMER_DATA_FIELDS)
-        placeholders = ", ".join(["%s"] * len(CUSTOMER_DATA_FIELDS))
+        audit_columns = (
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+        )
+        columns = ", ".join((*CUSTOMER_DATA_FIELDS, *audit_columns))
+        placeholders = ", ".join(["%s"] * len(CUSTOMER_DATA_FIELDS + audit_columns))
 
-        values = tuple(customer_data.get(field) for field in CUSTOMER_DATA_FIELDS)
+        values = (
+            *(customer_data.get(field) for field in CUSTOMER_DATA_FIELDS),
+            audit_context.actor_id,
+            audit_context.executed_by,
+            audit_context.session_id,
+        )
 
         sql = f"""
             INSERT INTO customers ({columns})
@@ -159,6 +172,8 @@ class PostgresCustomerRepository:
         self,
         customer_id: int,
         updates: dict[str, str | None],
+        *,
+        audit_context: AuditContext,
     ) -> Customer | None:
         allowed_fields = set(CUSTOMER_DATA_FIELDS)
         invalid_fields = set(updates) - allowed_fields
@@ -171,13 +186,21 @@ class PostgresCustomerRepository:
 
         assignments = ", ".join(f"{field} = %s" for field in updates)
 
-        values = list(updates.values())
-        values.append(customer_id)
+        values = [
+            *updates.values(),
+            audit_context.actor_id,
+            audit_context.executed_by,
+            audit_context.session_id,
+            customer_id,
+        ]
 
         sql = f"""
             UPDATE customers
             SET
                 {assignments},
+                updated_by = %s,
+                updated_executed_by = %s,
+                updated_session_id = %s,
                 updated_at = CURRENT_TIMESTAMP
             WHERE customer_id = %s
             RETURNING {CUSTOMER_COLUMNS}

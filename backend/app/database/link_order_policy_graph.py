@@ -1,3 +1,5 @@
+from backend.app.audit.models import AuditContext
+from backend.app.audit.repository import AuditRepository
 from backend.app.database.connection import get_database_connection
 
 DOCUMENT_TITLE = "Urban Aanchol Order & Policies"
@@ -15,6 +17,15 @@ def main():
     connection = get_database_connection()
 
     try:
+        system_actor_id = AuditRepository(
+            connection
+        ).get_active_system_actor_id()
+        audit_context = AuditContext(
+            actor_id=system_actor_id,
+            executed_by=None,
+            session_id=None,
+        )
+
         with connection.cursor() as cursor:
 
             # Find the policy document.
@@ -45,17 +56,29 @@ def main():
                     INSERT INTO knowledge_entities (
                         entity_type,
                         entity_key,
-                        entity_name
+                        entity_name,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
-                    VALUES (%s, %s, %s)
+                    VALUES (%s, %s, %s, %s, %s, %s)
                     ON CONFLICT (entity_type, entity_key)
                     DO UPDATE SET
-                        entity_name = EXCLUDED.entity_name
+                        entity_name = EXCLUDED.entity_name,
+                        updated_by = %s,
+                        updated_executed_by = %s,
+                        updated_session_id = %s
                     """,
                     (
                         entity_type,
                         entity_key,
                         entity_name,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                     ),
                 )
 
@@ -67,13 +90,19 @@ def main():
                         document_id,
                         entity_id,
                         relationship_type,
-                        priority
+                        priority,
+                        created_by,
+                        created_executed_by,
+                        created_session_id
                     )
                     SELECT
                         %s,
                         entity_id,
                         'applies_to',
-                        100
+                        100,
+                        %s,
+                        %s,
+                        %s
                     FROM knowledge_entities
                     WHERE entity_type = %s
                       AND entity_key = %s
@@ -86,6 +115,9 @@ def main():
                     """,
                     (
                         document_id,
+                        audit_context.actor_id,
+                        audit_context.executed_by,
+                        audit_context.session_id,
                         entity_type,
                         entity_key,
                     ),

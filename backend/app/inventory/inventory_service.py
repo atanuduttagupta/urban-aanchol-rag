@@ -1,3 +1,4 @@
+from backend.app.audit.models import AuditContext
 from backend.app.inventory.inventory_repository import (
     PostgresInventoryRepository,
 )
@@ -97,6 +98,8 @@ class InventoryService:
         quantity: int,
         customer_reference: str,
         notes: str | None = None,
+        *,
+        audit_context: AuditContext,
     ) -> HoldCreationResult:
         if not product_id or not product_id.strip():
             raise ValueError("Product ID cannot be empty.")
@@ -126,6 +129,7 @@ class InventoryService:
             quantity=quantity,
             customer_reference=customer_reference,
             notes=notes,
+            audit_context=audit_context,
         )
 
     def list_active_holds(
@@ -140,11 +144,19 @@ class InventoryService:
 
         return self.repository.list_active_holds(product_id)
 
-    def release_hold(self, hold_id: int) -> HoldReleaseResult:
+    def release_hold(
+        self,
+        hold_id: int,
+        *,
+        audit_context: AuditContext,
+    ) -> HoldReleaseResult:
         if isinstance(hold_id, bool) or not isinstance(hold_id, int):
             raise ValueError("Hold ID must be an integer.")
 
         if hold_id <= 0:
             raise ValueError("Hold ID must be greater than zero.")
 
-        return self.repository.release_hold(hold_id)
+        return self.repository.release_hold(
+            hold_id,
+            audit_context=audit_context,
+        )

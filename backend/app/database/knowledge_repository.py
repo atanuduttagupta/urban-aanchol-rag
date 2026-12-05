@@ -3,11 +3,18 @@ from collections.abc import Iterable
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from backend.app.audit.models import AuditContext
+
 
 def insert_knowledge_document(
     connection: Connection,
     document: dict,
+    *,
+    audit_context: AuditContext,
 ) -> str:
+    if not isinstance(audit_context, AuditContext):
+        raise TypeError("audit_context must be an AuditContext instance")
+
     sql = """
         INSERT INTO knowledge_documents (
             title,
@@ -19,7 +26,10 @@ def insert_knowledge_document(
             priority,
             effective_from,
             effective_to,
-            metadata
+            metadata,
+            created_by,
+            created_executed_by,
+            created_session_id
         )
         VALUES (
             %(title)s,
@@ -31,7 +41,10 @@ def insert_knowledge_document(
             %(priority)s,
             %(effective_from)s,
             %(effective_to)s,
-            %(metadata)s
+            %(metadata)s,
+            %(created_by)s,
+            %(created_executed_by)s,
+            %(created_session_id)s
         )
         RETURNING document_id
     """
@@ -40,6 +53,9 @@ def insert_knowledge_document(
     document_data["metadata"] = Jsonb(
         document_data.get("metadata", {})
     )
+    document_data["created_by"] = audit_context.actor_id
+    document_data["created_executed_by"] = audit_context.executed_by
+    document_data["created_session_id"] = audit_context.session_id
 
     with connection.cursor() as cursor:
         cursor.execute(sql, document_data)
@@ -50,7 +66,12 @@ def insert_knowledge_chunks(
     connection: Connection,
     document_id: str,
     chunks: Iterable[dict],
+    *,
+    audit_context: AuditContext,
 ) -> int:
+    if not isinstance(audit_context, AuditContext):
+        raise TypeError("audit_context must be an AuditContext instance")
+
     sql = """
         INSERT INTO knowledge_chunks (
             document_id,
@@ -60,7 +81,10 @@ def insert_knowledge_chunks(
             content_type,
             language,
             token_count,
-            metadata
+            metadata,
+            created_by,
+            created_executed_by,
+            created_session_id
         )
         VALUES (
             %(document_id)s,
@@ -70,7 +94,10 @@ def insert_knowledge_chunks(
             %(content_type)s,
             %(language)s,
             %(token_count)s,
-            %(metadata)s
+            %(metadata)s,
+            %(created_by)s,
+            %(created_executed_by)s,
+            %(created_session_id)s
         )
         ON CONFLICT (document_id, chunk_index) DO UPDATE SET
             chunk_text = EXCLUDED.chunk_text,
@@ -78,7 +105,11 @@ def insert_knowledge_chunks(
             content_type = EXCLUDED.content_type,
             language = EXCLUDED.language,
             token_count = EXCLUDED.token_count,
-            metadata = EXCLUDED.metadata
+            metadata = EXCLUDED.metadata,
+            updated_at = CURRENT_TIMESTAMP,
+            updated_by = %(updated_by)s,
+            updated_executed_by = %(updated_executed_by)s,
+            updated_session_id = %(updated_session_id)s
     """
 
     count = 0
@@ -93,6 +124,12 @@ def insert_knowledge_chunks(
             chunk_data["metadata"] = Jsonb(
                 chunk_data.get("metadata", {})
             )
+            chunk_data["created_by"] = audit_context.actor_id
+            chunk_data["created_executed_by"] = audit_context.executed_by
+            chunk_data["created_session_id"] = audit_context.session_id
+            chunk_data["updated_by"] = audit_context.actor_id
+            chunk_data["updated_executed_by"] = audit_context.executed_by
+            chunk_data["updated_session_id"] = audit_context.session_id
 
             cursor.execute(sql, chunk_data)
             count += 1

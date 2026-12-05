@@ -1,0 +1,1246 @@
+{
+  "document": "Urban Aanchol Audit Column Gap Register",
+  "version": "1.1",
+  "status": "Source review complete; database application status not verified",
+  "purpose": "Maintain a complete record of audit-column coverage across database tables, document deliberate exceptions, and track future audit-standard compliance. Migration 032 already defines audit standardization for the 21 in-scope business and knowledge tables. This register is a review and traceability record, not an instruction to generate a duplicate consolidated ALTER migration.",
+  "review_rules": [
+    "Inspect actual CREATE TABLE definitions and subsequent ALTER TABLE migrations; do not infer gaps from search output alone.",
+    "Record existing audit columns and relevant types, nullability, defaults, and foreign-key targets where established by reviewed SQL.",
+    "Do not modify historical migrations 001-030.",
+    "Retain compatible existing columns; record naming or type mismatches for explicit review.",
+    "Keep business-event timestamps distinct from created_at and updated_at.",
+    "Document deliberate exceptions for immutable, technical, or control tables.",
+    "Do not generate a duplicate consolidated ALTER migration when standardization is already defined in migration 032.",
+    "Source review does not prove that a migration has been approved or successfully applied to a database."
+  ],
+  "target_audit_standard": {
+    "created_at": "TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+    "created_by": "BIGINT NULL REFERENCES audit_actors(actor_id) ON DELETE RESTRICT",
+    "created_executed_by": "BIGINT NULL REFERENCES app_users(user_id) ON DELETE RESTRICT",
+    "created_session_id": "BIGINT NULL REFERENCES app_sessions(session_id) ON DELETE RESTRICT",
+    "updated_at": "TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP",
+    "updated_by": "BIGINT NULL REFERENCES audit_actors(actor_id) ON DELETE RESTRICT",
+    "updated_executed_by": "BIGINT NULL REFERENCES app_users(user_id) ON DELETE RESTRICT",
+    "updated_session_id": "BIGINT NULL REFERENCES app_sessions(session_id) ON DELETE RESTRICT",
+    "attribute1": "VARCHAR(255) NULL",
+    "attribute2": "VARCHAR(255) NULL",
+    "attribute3": "VARCHAR(255) NULL",
+    "attribute4": "VARCHAR(255) NULL",
+    "attribute5": "VARCHAR(255) NULL"
+  },
+  "design_notes": [
+    "The actual session key in migration 031 is BIGINT, not UUID.",
+    "created_by and updated_by reference audit_actors(actor_id).",
+    "created_executed_by and updated_executed_by reference app_users(user_id).",
+    "created_session_id and updated_session_id reference app_sessions(session_id).",
+    "All six audit foreign keys use ON DELETE RESTRICT.",
+    "The SYSTEM actor bootstrap row has null creation attribution because no actor/session exists at bootstrap time.",
+    "Application code maintains updated_at; migration 032 does not add audit triggers."
+  ],
+  "scope": {
+    "migration_directory": "database/schema",
+    "migrations_reviewed": "001-033",
+    "historical_migrations_to_preserve": "001-030",
+    "next_migration_number": "034, subject to confirmation against the current migration directory",
+    "identity_and_audit_foundation_migration": "031_create_identity_audit_tables.sql",
+    "audit_standardization_migration": "032_add_audit_columns_to_existing_tables.sql",
+    "reviewed_migration_count": 33
+  },
+  "progress": {
+    "migrations_reviewed": [
+      "001_create_products.sql",
+      "002_create_product_occasions.sql",
+      "003_create_product_styles.sql",
+      "004_create_product_moods.sql",
+      "005_create_product_tags.sql",
+      "006_create_media_assets.sql",
+      "007_create_product_media.sql",
+      "008_create_knowledge_documents.sql",
+      "009_create_knowledge_chunks.sql",
+      "010_create_knowledge_entities.sql",
+      "011_create_knowledge_entity_relations.sql",
+      "012_create_knowledge_document_entities.sql",
+      "013_create_knowledge_chunk_entities.sql",
+      "014_create_retrieval_indexes.sql",
+      "015_create_embedding_tables.sql",
+      "016_create_knowledge_chunk_embedding_tables.sql",
+      "017_product_full_text_search.sql",
+      "018_inventory_management.sql",
+      "019_create_customers.sql",
+      "020_create_orders.sql",
+      "021_create_order_items.sql",
+      "022_create_shipments.sql",
+      "023_create_shipment_items.sql",
+      "024_create_payments.sql",
+      "025_create_payment_allocations.sql",
+      "026_link_product_holds_to_customers.sql",
+      "027_link_product_holds_to_orders.sql",
+      "028_order_number_sequence.sql",
+      "029_add_order_payment_deadline.sql",
+      "030_create_order_idempotency.sql",
+      "031_create_identity_audit_tables.sql",
+      "032_add_audit_columns_to_existing_tables.sql",
+      "033_update_app_users_contact_fields.sql"
+    ],
+    "tables_reviewed": 32,
+    "tables_with_gaps": 0,
+    "tables_with_no_gaps": 29,
+    "tables_with_documented_exceptions": 3,
+    "business_and_knowledge_tables_in_migration_032_scope": 21,
+    "identity_and_audit_tables_defined_in_migration_031": 8,
+    "audit_foreign_keys_added_by_migration_032": 126
+  },
+  "tables": [
+    {
+      "table": "products",
+      "classification": "standard",
+      "created_by_migration": "001_create_products.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "product_occasions",
+      "classification": "standard",
+      "created_by_migration": "002_create_product_occasions.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "added_by_migration_032",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "product_styles",
+      "classification": "standard",
+      "created_by_migration": "003_create_product_styles.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "added_by_migration_032",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "product_moods",
+      "classification": "standard",
+      "created_by_migration": "004_create_product_moods.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "added_by_migration_032",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "product_tags",
+      "classification": "standard",
+      "created_by_migration": "005_create_product_tags.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "added_by_migration_032",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "media_assets",
+      "classification": "standard",
+      "created_by_migration": "006_create_media_assets.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "product_media",
+      "classification": "standard",
+      "created_by_migration": "007_create_product_media.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "added_by_migration_032",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "knowledge_documents",
+      "classification": "standard",
+      "created_by_migration": "008_create_knowledge_documents.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "knowledge_chunks",
+      "classification": "standard",
+      "created_by_migration": "009_create_knowledge_chunks.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "knowledge_entities",
+      "classification": "standard",
+      "created_by_migration": "010_create_knowledge_entities.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "knowledge_entity_relations",
+      "classification": "standard",
+      "created_by_migration": "011_create_knowledge_entity_relations.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "knowledge_document_entities",
+      "classification": "standard",
+      "created_by_migration": "012_create_knowledge_document_entities.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "knowledge_chunk_entities",
+      "classification": "standard",
+      "created_by_migration": "013_create_knowledge_chunk_entities.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "added_by_migration_032",
+          "updated_at": "added_by_migration_032"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "product_holds",
+      "classification": "standard",
+      "created_by_migration": "018_inventory_management.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "customers",
+      "classification": "standard",
+      "created_by_migration": "019_create_customers.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "orders",
+      "classification": "standard",
+      "created_by_migration": "020_create_orders.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "order_items",
+      "classification": "standard",
+      "created_by_migration": "021_create_order_items.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "shipments",
+      "classification": "standard",
+      "created_by_migration": "022_create_shipments.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "shipment_items",
+      "classification": "standard",
+      "created_by_migration": "023_create_shipment_items.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "payments",
+      "classification": "standard",
+      "created_by_migration": "024_create_payments.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "payment_allocations",
+      "classification": "standard",
+      "created_by_migration": "025_create_payment_allocations.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_original_create_table",
+          "updated_at": "present_in_original_create_table"
+        },
+        "attribution_columns": {
+          "status": "added_by_migration_032",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_original_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "added_by_migration_032",
+          "count": 6
+        }
+      },
+      "review_result": "No outstanding audit-column gap identified from source review."
+    },
+    {
+      "table": "app_users",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "app_roles",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "app_permissions",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "app_user_roles",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "app_role_permissions",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "app_sessions",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "app_user_identities",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "audit_actors",
+      "classification": "standard",
+      "created_by_migration": "031_create_identity_audit_tables.sql",
+      "audit_standard": {
+        "timestamps": {
+          "created_at": "present_in_migration_031_create_table",
+          "updated_at": "present_in_migration_031_create_table"
+        },
+        "attribution_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "created_by",
+            "created_executed_by",
+            "created_session_id",
+            "updated_by",
+            "updated_executed_by",
+            "updated_session_id"
+          ]
+        },
+        "attribute_columns": {
+          "status": "present_in_migration_031_create_table",
+          "columns": [
+            "attribute1",
+            "attribute2",
+            "attribute3",
+            "attribute4",
+            "attribute5"
+          ]
+        },
+        "audit_foreign_keys": {
+          "status": "present_in_migration_031_create_table",
+          "count": 6,
+          "delete_rule": "ON DELETE RESTRICT"
+        }
+      },
+      "review_result": "Matches the audit-column standard in the reviewed migration source."
+    },
+    {
+      "table": "product_embeddings",
+      "classification": "documented_exception",
+      "created_by_migration": "015_create_embedding_tables.sql",
+      "audit_standard": {
+        "status": "excluded_by_design"
+      },
+      "exception_reason": "Technical embedding table; explicitly excluded by migration 032.",
+      "review_result": "Not counted as an audit-column gap because this table is an explicitly documented exception."
+    },
+    {
+      "table": "knowledge_chunk_embeddings",
+      "classification": "documented_exception",
+      "created_by_migration": "015_create_embedding_tables.sql",
+      "audit_standard": {
+        "status": "excluded_by_design"
+      },
+      "exception_reason": "Technical embedding table; explicitly excluded by migration 032. Migration 016 repeats its CREATE TABLE definition; this is tracked separately as a migration consistency issue.",
+      "review_result": "Not counted as an audit-column gap because this table is an explicitly documented exception."
+    },
+    {
+      "table": "order_idempotency",
+      "classification": "documented_exception",
+      "created_by_migration": "030_create_order_idempotency.sql",
+      "audit_standard": {
+        "status": "excluded_by_design"
+      },
+      "exception_reason": "Idempotency/control table; explicitly excluded by migration 032.",
+      "review_result": "Not counted as an audit-column gap because this table is an explicitly documented exception."
+    }
+  ],
+  "migration_review_observations": [
+    {
+      "migration": "016_create_knowledge_chunk_embedding_tables.sql",
+      "type": "migration_consistency_issue",
+      "observation": "Contains a CREATE TABLE definition for knowledge_chunk_embeddings that duplicates the table already created by migration 015. If both migrations execute sequentially without conditional handling, the second CREATE TABLE would encounter an existing relation.",
+      "classification": "Not an audit-column gap; investigate separately.",
+      "action": "Do not modify historical migration as part of this audit-register update."
+    },
+    {
+      "migration": "031_create_identity_audit_tables.sql",
+      "type": "approval_and_execution_status",
+      "observation": "The migration header describes a reviewed draft and says not to execute until approved.",
+      "classification": "Source reviewed; approval and database application are not established by this review.",
+      "action": "Confirm approval and applied migration status through normal project governance. Do not run it as part of this register update."
+    },
+    {
+      "migration": "032_add_audit_columns_to_existing_tables.sql",
+      "type": "scope_and_coverage",
+      "observation": "Adds six nullable BIGINT attribution columns and six audit foreign keys to 21 approved business and knowledge tables. Adds timestamps where absent and attribute1-attribute5 only where they were not already present.",
+      "classification": "No outstanding audit-column gap identified in the reviewed 21-table scope.",
+      "action": "Do not generate a duplicate consolidated ALTER migration."
+    },
+    {
+      "migration": "033_update_app_users_contact_fields.sql",
+      "type": "non_audit_schema_change",
+      "observation": "Adds phone_number and HUMAN/SERVICE-specific email and phone constraints plus a partial unique index for HUMAN email. It does not change audit columns.",
+      "classification": "No audit-column gap introduced."
+    }
+  ],
+  "consolidated_script_generation": {
+    "status": "Not required for the reviewed scope; migration 032 already defines standardization for the 21 existing business and knowledge tables.",
+    "input": "This JSON register is a review and traceability record.",
+    "output": "No duplicate ALTER TABLE migration should be generated from this register."
+  },
+  "review_limitations": [
+    "This register records source-code review findings only.",
+    "The review does not establish that migrations 031, 032, or 033 have been approved or successfully applied to the target database.",
+    "The next migration number 034 must be checked against the actual migration directory before a new migration is created.",
+    "Table counts represent distinct table definitions across the reviewed migration history; migration 016's duplicate definition is not counted as a second table."
+  ]
+}
